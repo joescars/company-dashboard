@@ -30,6 +30,9 @@ export const DATE_RANGE = { startDate: '28daysAgo', endDate: 'today' };
 /** Today-only range (property timezone) for top pages and top referrers. */
 export const TODAY_DATE_RANGE = { startDate: 'today', endDate: 'today' };
 
+/** Yesterday-only range (property timezone) for top pages and top referrers. */
+export const YESTERDAY_DATE_RANGE = { startDate: 'yesterday', endDate: 'yesterday' };
+
 /** Named date ranges for the Today vs. Yesterday comparison (property timezone). */
 export const DAILY_DATE_RANGES = [
   { name: 'today', startDate: 'today', endDate: 'today' },
@@ -301,8 +304,41 @@ export async function fetchGa4(config, { fetchImpl, now = () => new Date(), ...r
     },
     { token, fetchImpl: doFetch },
   );
+  const topPagesYesterdayResult = await runReport(
+    'topPagesYesterday',
+    propertyId,
+    {
+      dateRanges: [YESTERDAY_DATE_RANGE],
+      dimensions: TOP_PAGE_DIMENSIONS.map((name) => ({ name })),
+      metrics: TOP_PAGE_METRICS.map((name) => ({ name })),
+      limit: TOP_PAGE_LIMIT,
+      orderBys: [
+        { metric: { metricName: 'screenPageViews' }, desc: true },
+      ],
+    },
+    { token, fetchImpl: doFetch },
+  );
+  const topPages28dResult = await runReport(
+    'topPages28d',
+    propertyId,
+    {
+      dateRanges: [DATE_RANGE],
+      dimensions: TOP_PAGE_DIMENSIONS.map((name) => ({ name })),
+      metrics: TOP_PAGE_METRICS.map((name) => ({ name })),
+      limit: TOP_PAGE_LIMIT,
+      orderBys: [
+        { metric: { metricName: 'screenPageViews' }, desc: true },
+      ],
+    },
+    { token, fetchImpl: doFetch },
+  );
   sections.topPages = topPagesResult.ok
-    ? { ok: true, pages: shapeTopPages(topPagesResult.data) }
+    ? {
+        ok: true,
+        pages: shapeTopPages(topPagesResult.data),
+        yesterdayPages: topPagesYesterdayResult.ok ? shapeTopPages(topPagesYesterdayResult.data) : undefined,
+        pages28d: topPages28dResult.ok ? shapeTopPages(topPages28dResult.data) : undefined,
+      }
     : topPagesResult;
   if (!sections.topPages.ok) errors.topPages = sections.topPages.error;
 
@@ -320,8 +356,45 @@ export async function fetchGa4(config, { fetchImpl, now = () => new Date(), ...r
     },
     { token, fetchImpl: doFetch },
   );
+  const topReferrersYesterdayResult = await runReport(
+    'topReferrersYesterday',
+    propertyId,
+    {
+      dateRanges: [YESTERDAY_DATE_RANGE],
+      dimensions: TOP_REFERRER_DIMENSIONS.map((name) => ({ name })),
+      metrics: TOP_REFERRER_METRICS.map((name) => ({ name })),
+      limit: TOP_REFERRER_LIMIT,
+      orderBys: [
+        { metric: { metricName: 'sessions' }, desc: true },
+      ],
+    },
+    { token, fetchImpl: doFetch },
+  );
+  const topReferrers28dResult = await runReport(
+    'topReferrers28d',
+    propertyId,
+    {
+      dateRanges: [DATE_RANGE],
+      dimensions: TOP_REFERRER_DIMENSIONS.map((name) => ({ name })),
+      metrics: TOP_REFERRER_METRICS.map((name) => ({ name })),
+      limit: TOP_REFERRER_LIMIT,
+      orderBys: [
+        { metric: { metricName: 'sessions' }, desc: true },
+      ],
+    },
+    { token, fetchImpl: doFetch },
+  );
   sections.topReferrers = topReferrersResult.ok
-    ? { ok: true, referrers: shapeTopReferrers(topReferrersResult.data) }
+    ? {
+        ok: true,
+        referrers: shapeTopReferrers(topReferrersResult.data),
+        yesterdayReferrers: topReferrersYesterdayResult.ok
+          ? shapeTopReferrers(topReferrersYesterdayResult.data)
+          : undefined,
+        referrers28d: topReferrers28dResult.ok
+          ? shapeTopReferrers(topReferrers28dResult.data)
+          : undefined,
+      }
     : topReferrersResult;
   if (!sections.topReferrers.ok) errors.topReferrers = sections.topReferrers.error;
 

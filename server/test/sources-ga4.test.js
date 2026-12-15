@@ -188,10 +188,11 @@ test('fetches totals and top pages and converts every metric to a number', async
     assert.deepEqual(daily.today, { totalUsers: 140, sessions: 185, screenPageViews: 420 });
     assert.deepEqual(daily.yesterday, { totalUsers: 210, sessions: 260, screenPageViews: 610 });
 
-    // All four report calls hit the property-scoped runReport endpoint with a
-    // bearer token from the shared helper.
+    // All report calls hit the property-scoped runReport endpoint with a
+    // bearer token from the shared helper (totals, daily, plus today/yesterday/28d
+    // for top pages and top referrers).
     const reports = stub.calls.filter((c) => c.url.includes(':runReport'));
-    assert.equal(reports.length, 4);
+    assert.equal(reports.length, 8);
     for (const call of reports) {
       assert.match(call.url, new RegExp(`/properties/${PROPERTY_ID}:runReport$`));
       assert.equal(call.init.headers.authorization, `Bearer ${FAKE_TOKEN}`);

@@ -246,11 +246,38 @@ export function SearchConsolePanel({ payload }: { payload: SearchConsolePayload 
 
 /* -------------------------------- GA4 -------------------------------- */
 
+type Ga4Window = 'today' | 'yesterday' | '28d';
+
 export function Ga4Panel({ payload }: { payload: Ga4Payload }) {
+  const [windowKey, setWindowKey] = useState<Ga4Window>('today');
   const daily = payload.sections?.daily;
   const totals = payload.sections?.totals;
   const topPages = payload.sections?.topPages;
   const topReferrers = payload.sections?.topReferrers;
+
+  const hasWindowedTables = Boolean(
+    (topPages?.ok && (topPages.yesterdayPages || topPages.pages28d)) ||
+      (topReferrers?.ok && (topReferrers.yesterdayReferrers || topReferrers.referrers28d)),
+  );
+  const activeWindow: Ga4Window = hasWindowedTables ? windowKey : 'today';
+  const windowLabel =
+    activeWindow === 'today' ? 'today' : activeWindow === 'yesterday' ? 'yesterday' : '28d';
+
+  const pagesForWindow = topPages?.ok
+    ? activeWindow === 'yesterday'
+      ? (topPages.yesterdayPages ?? [])
+      : activeWindow === '28d'
+        ? (topPages.pages28d ?? [])
+        : topPages.pages
+    : [];
+
+  const referrersForWindow = topReferrers?.ok
+    ? activeWindow === 'yesterday'
+      ? (topReferrers.yesterdayReferrers ?? [])
+      : activeWindow === '28d'
+        ? (topReferrers.referrers28d ?? [])
+        : topReferrers.referrers
+    : [];
 
   return (
     <>
@@ -289,19 +316,43 @@ export function Ga4Panel({ payload }: { payload: Ga4Payload }) {
 
       {totals && !totals.ok ? sectionFailure('Totals', totals.error) : null}
 
+      {hasWindowedTables ? (
+        <div className="query-toggle" role="tablist" aria-label="Site traffic breakdown range">
+          {(
+            [
+              { key: 'today', label: 'Today' },
+              { key: 'yesterday', label: 'Yesterday' },
+              { key: '28d', label: '28d' },
+            ] as const
+          ).map((option) => (
+            <button
+              key={option.key}
+              type="button"
+              role="tab"
+              aria-selected={activeWindow === option.key}
+              className="query-toggle__btn"
+              data-active={activeWindow === option.key ? 'true' : undefined}
+              onClick={() => setWindowKey(option.key)}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+
       {topPages?.ok ? (
         <DataTable
           columns={[
-            { key: 'page', label: 'Top page (today)' },
+            { key: 'page', label: `Top page (${windowLabel})` },
             { key: 'views', label: 'Views', align: 'end' },
             { key: 'sessions', label: 'Sessions', align: 'end' },
           ]}
-          rows={topPages.pages.slice(0, 5).map((page) => ({
+          rows={pagesForWindow.slice(0, 5).map((page) => ({
             page: <code className="mono-clip">{page.pagePath ?? '—'}</code>,
             views: count(page.screenPageViews),
             sessions: count(page.sessions),
           }))}
-          emptyLabel="No page data for this period."
+          emptyLabel={`No page data for ${windowLabel}.`}
         />
       ) : null}
 
@@ -310,16 +361,16 @@ export function Ga4Panel({ payload }: { payload: Ga4Payload }) {
       {topReferrers?.ok ? (
         <DataTable
           columns={[
-            { key: 'source', label: 'Top referrer (today)' },
+            { key: 'source', label: `Top referrer (${windowLabel})` },
             { key: 'sessions', label: 'Sessions', align: 'end' },
             { key: 'users', label: 'Users', align: 'end' },
           ]}
-          rows={topReferrers.referrers.slice(0, 5).map((referrer) => ({
+          rows={referrersForWindow.slice(0, 5).map((referrer) => ({
             source: <code className="mono-clip">{referrer.source ?? '—'}</code>,
             sessions: count(referrer.sessions),
             users: count(referrer.totalUsers),
           }))}
-          emptyLabel="No referrer data for this period."
+          emptyLabel={`No referrer data for ${windowLabel}.`}
         />
       ) : null}
 
@@ -330,60 +381,114 @@ export function Ga4Panel({ payload }: { payload: Ga4Payload }) {
 
 /* ------------------------------ AdSense ------------------------------ */
 
+type AdSenseWindow = 'today' | 'yesterday' | '30d';
+
 export function AdSensePanel({ payload }: { payload: AdSensePayload }) {
+  const [windowKey, setWindowKey] = useState<AdSenseWindow>('today');
   const summary = payload.sections?.summary;
   const daily = payload.sections?.daily;
   const currency = (daily?.ok ? daily.currency : null) ?? (summary?.ok ? summary.currency : null);
   const dailyRows = daily?.ok ? (daily.rows ?? daily.days ?? []) : [];
 
+  const activeWindow: AdSenseWindow = daily?.ok ? windowKey : '30d';
+  const today = daily?.ok ? daily.today : null;
+  const yesterday = daily?.ok ? daily.yesterday : null;
+
+  const activeStats =
+    activeWindow === 'today'
+      ? {
+          earnings: today?.estimatedEarnings ?? 0,
+          earningsHint: deltaHint(today?.estimatedEarnings ?? null, yesterday?.estimatedEarnings ?? null),
+          rpm: today?.rpm ?? null,
+          rpmHint:
+            yesterday?.rpm !== null && yesterday?.rpm !== undefined
+              ? `Yesterday: ${money(yesterday.rpm, currency)}`
+              : undefined,
+          pageViews: today?.pageViews ?? 0,
+          pageViewsHint: `Yesterday: ${count(yesterday?.pageViews ?? 0)}`,
+          impressions: today?.impressions ?? 0,
+          impressionsHint: `Yesterday: ${count(yesterday?.impressions ?? 0)}`,
+          clicks: today?.clicks ?? 0,
+          clicksHint: `Yesterday: ${count(yesterday?.clicks ?? 0)}`,
+        }
+      : activeWindow === 'yesterday'
+        ? {
+            earnings: yesterday?.estimatedEarnings ?? 0,
+            earningsHint: yesterday?.date,
+            rpm: yesterday?.rpm ?? null,
+            rpmHint: undefined,
+            pageViews: yesterday?.pageViews ?? 0,
+            pageViewsHint: undefined,
+            impressions: yesterday?.impressions ?? 0,
+            impressionsHint: undefined,
+            clicks: yesterday?.clicks ?? 0,
+            clicksHint: undefined,
+          }
+        : {
+            earnings: summary?.ok ? summary.estimatedEarnings : null,
+            earningsHint: 'Last 30 days',
+            rpm: summary?.ok ? summary.rpm : null,
+            rpmHint: undefined,
+            pageViews: summary?.ok ? summary.pageViews : null,
+            pageViewsHint: undefined,
+            impressions: summary?.ok ? summary.impressions : null,
+            impressionsHint: undefined,
+            clicks: summary?.ok ? summary.clicks : null,
+            clicksHint: undefined,
+          };
+
   return (
     <>
       {daily?.ok ? (
-        <div className="stat-row">
-          <Stat
-            label="Revenue today"
-            value={money(daily.today?.estimatedEarnings ?? 0, currency)}
-            hint={deltaHint(
-              daily.today?.estimatedEarnings ?? null,
-              daily.yesterday?.estimatedEarnings ?? null,
-            )}
-          />
-          <Stat
-            label="Revenue yesterday"
-            value={money(daily.yesterday?.estimatedEarnings ?? 0, currency)}
-            hint={
-              daily.yesterday?.rpm !== null && daily.yesterday?.rpm !== undefined
-                ? `RPM ${money(daily.yesterday.rpm, currency)}`
-                : undefined
-            }
-          />
-          <Stat
-            label="Page views today"
-            value={count(daily.today?.pageViews ?? 0)}
-            hint={`Yesterday: ${count(daily.yesterday?.pageViews ?? 0)}`}
-          />
-          <Stat
-            label="Impressions today"
-            value={count(daily.today?.impressions ?? 0)}
-            hint={`Yesterday: ${count(daily.yesterday?.impressions ?? 0)}`}
-          />
-          <Stat
-            label="Clicks today"
-            value={count(daily.today?.clicks ?? 0)}
-            hint={`Yesterday: ${count(daily.yesterday?.clicks ?? 0)}`}
-          />
+        <div className="query-toggle" role="tablist" aria-label="Ad revenue range">
+          {(
+            [
+              { key: 'today', label: 'Today' },
+              { key: 'yesterday', label: 'Yesterday' },
+              { key: '30d', label: '30d' },
+            ] as const
+          ).map((option) => (
+            <button
+              key={option.key}
+              type="button"
+              role="tab"
+              aria-selected={activeWindow === option.key}
+              className="query-toggle__btn"
+              data-active={activeWindow === option.key ? 'true' : undefined}
+              onClick={() => setWindowKey(option.key)}
+            >
+              {option.label}
+            </button>
+          ))}
         </div>
       ) : null}
 
       <div className="stat-row">
         <Stat
-          label="30d earnings"
-          value={summary?.ok ? money(summary.estimatedEarnings, summary.currency) : '—'}
+          label="Revenue"
+          value={money(activeStats.earnings, currency)}
+          hint={activeStats.earningsHint}
         />
-        <Stat label="30d RPM" value={summary?.ok ? money(summary.rpm, summary.currency) : '—'} />
-        <Stat label="30d page views" value={summary?.ok ? count(summary.pageViews) : '—'} />
-        <Stat label="30d impressions" value={summary?.ok ? count(summary.impressions) : '—'} />
-        <Stat label="30d clicks" value={summary?.ok ? count(summary.clicks) : '—'} />
+        <Stat
+          label="RPM"
+          value={money(activeStats.rpm, currency)}
+          hint={activeStats.rpmHint}
+        />
+        <Stat
+          label="Page views"
+          value={count(activeStats.pageViews)}
+          hint={activeStats.pageViewsHint}
+        />
+        <Stat
+          label="Impressions"
+          value={count(activeStats.impressions)}
+          hint={activeStats.impressionsHint}
+        />
+        <Stat
+          label="Clicks"
+          value={count(activeStats.clicks)}
+          hint={activeStats.clicksHint}
+        />
       </div>
 
       {daily?.ok && dailyRows.length > 0 ? (
