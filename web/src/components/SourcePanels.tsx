@@ -296,6 +296,21 @@ export function AdSensePanel({ payload }: { payload: AdSensePayload }) {
                 : undefined
             }
           />
+          <Stat
+            label="Page views today"
+            value={count(daily.today?.pageViews ?? 0)}
+            hint={`Yesterday: ${count(daily.yesterday?.pageViews ?? 0)}`}
+          />
+          <Stat
+            label="Impressions today"
+            value={count(daily.today?.impressions ?? 0)}
+            hint={`Yesterday: ${count(daily.yesterday?.impressions ?? 0)}`}
+          />
+          <Stat
+            label="Clicks today"
+            value={count(daily.today?.clicks ?? 0)}
+            hint={`Yesterday: ${count(daily.yesterday?.clicks ?? 0)}`}
+          />
         </div>
       ) : null}
 
@@ -305,8 +320,9 @@ export function AdSensePanel({ payload }: { payload: AdSensePayload }) {
           value={summary?.ok ? money(summary.estimatedEarnings, summary.currency) : '—'}
         />
         <Stat label="30d RPM" value={summary?.ok ? money(summary.rpm, summary.currency) : '—'} />
-        <Stat label="30d clicks" value={summary?.ok ? count(summary.clicks) : '—'} />
+        <Stat label="30d page views" value={summary?.ok ? count(summary.pageViews) : '—'} />
         <Stat label="30d impressions" value={summary?.ok ? count(summary.impressions) : '—'} />
+        <Stat label="30d clicks" value={summary?.ok ? count(summary.clicks) : '—'} />
       </div>
 
       {daily?.ok && dailyRows.length > 0 ? (
