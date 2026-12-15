@@ -332,6 +332,15 @@ function buildSummary(states: Record<string, SourceState>): SummaryItem[] {
         ga4.sections.daily.yesterday.totalUsers,
       ),
     });
+    items.push({
+      label: 'Page views today',
+      value: count(ga4.sections.daily.today.screenPageViews),
+      hint: `Yesterday: ${count(ga4.sections.daily.yesterday.screenPageViews)}`,
+      progress: progressOf(
+        ga4.sections.daily.today.screenPageViews,
+        ga4.sections.daily.yesterday.screenPageViews,
+      ),
+    });
   } else if (ga4?.sections?.totals?.ok) {
     items.push({
       label: 'Sessions',

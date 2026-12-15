@@ -351,7 +351,7 @@ export function Ga4Panel({ payload }: { payload: Ga4Payload }) {
           value={count(activeStats.sessions)}
           hint={activeStats.sessionsHint}
         />
-        <Stat label="Views" value={count(activeStats.views)} hint={activeStats.viewsHint} />
+        <Stat label="Page views" value={count(activeStats.views)} hint={activeStats.viewsHint} />
         <Stat
           label="Engagement"
           value={activeStats.engagement !== null ? percentFromRatio(activeStats.engagement) : '—'}
