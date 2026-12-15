@@ -20,7 +20,9 @@ const DEFAULT_LOOKBACK_DAYS = 28;
 /** Dimensions returned per request. */
 const QUERY_DIMENSIONS = ['query'];
 const PAGE_DIMENSIONS = ['page'];
+const DATE_DIMENSIONS = ['date'];
 const ROW_LIMIT = 100;
+const DAILY_LOOKBACK_DAYS = 7;
 
 /** Metric keys carried through from the API response. */
 const METRICS = ['clicks', 'impressions', 'ctr', 'position'];
@@ -133,7 +135,48 @@ export function sumTotals(rows) {
 }
 
 /**
- * Fetch the last 28 days of Search Console data for `siteUrl`.
+ * Shape `dimensions: ['date']` rows into a Today / Yesterday summary plus the
+ * latest available days (Search Console data often lags 24–48h even with
+ * `dataState: 'all'`, so `today` or `yesterday` may legitimately be null).
+ */
+export function shapeDaily(rows, now = new Date()) {
+  const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const yesterdayUtc = new Date(todayUtc);
+  yesterdayUtc.setUTCDate(yesterdayUtc.getUTCDate() - 1);
+
+  const todayDate = isoDate(todayUtc);
+  const yesterdayDate = isoDate(yesterdayUtc);
+
+  const normalized = (rows || [])
+    .map((row) => ({
+      date: row?.keys?.[0] ?? null,
+      clicks: Number(row?.clicks ?? 0),
+      impressions: Number(row?.impressions ?? 0),
+      ctr: Number(row?.ctr ?? 0),
+      position: Number(row?.position ?? 0),
+    }))
+    .filter((row) => typeof row.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.date))
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+
+  const today = normalized.find((row) => row.date === todayDate) ?? null;
+  const yesterday = normalized.find((row) => row.date === yesterdayDate) ?? null;
+  const latest = normalized.length > 0 ? normalized[normalized.length - 1] : null;
+  const previous = normalized.length > 1 ? normalized[normalized.length - 2] : null;
+
+  return {
+    todayDate,
+    yesterdayDate,
+    today,
+    yesterday,
+    latest,
+    previous,
+    rows: normalized,
+  };
+}
+
+/**
+ * Fetch the last 28 days of Search Console data for `siteUrl`, plus fresh
+ * daily rows (`dataState: 'all'`) for Today vs. Yesterday.
  *
  * @returns {Promise<{ok: boolean, data: object|null, error: string|null}>}
  */
@@ -142,7 +185,9 @@ export async function fetchSearchConsole(siteUrl, { fetchImpl = fetch, days, now
     return { ok: false, data: null, error: 'Search Console site URL is not configured.' };
   }
 
-  const period = periodFor(days, now);
+  const stamp = now ?? new Date();
+  const period = periodFor(days, stamp);
+  const dailyPeriod = periodFor(DAILY_LOOKBACK_DAYS, stamp);
 
   try {
     const token = await getAccessToken(SCOPE, { fetchImpl });
@@ -177,6 +222,18 @@ export async function fetchSearchConsole(siteUrl, { fetchImpl = fetch, days, now
       { ...queryBody, dimensions: PAGE_DIMENSIONS },
       fetchImpl,
     );
+    const byDate = await postJson(
+      `${API_BASE}/sites/${encodeSite(siteUrl)}/searchAnalytics/query`,
+      token,
+      {
+        startDate: dailyPeriod.startDate,
+        endDate: dailyPeriod.endDate,
+        dimensions: DATE_DIMENSIONS,
+        dataState: 'all',
+        rowLimit: DAILY_LOOKBACK_DAYS,
+      },
+      fetchImpl,
+    );
 
     return {
       ok: true,
@@ -184,6 +241,7 @@ export async function fetchSearchConsole(siteUrl, { fetchImpl = fetch, days, now
         queries: mapRows(byQuery.rows),
         pages: mapRows(byPage.rows),
         totals: sumTotals(byQuery.rows),
+        daily: shapeDaily(byDate.rows, stamp),
         period,
       },
       error: null,

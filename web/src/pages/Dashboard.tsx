@@ -264,7 +264,13 @@ function buildSummary(states: Record<string, SourceState>): SummaryItem[] {
 
   const ga4 = states.ga4?.envelope?.data as Ga4Payload | null | undefined;
   const sa = states.simpleAnalytics?.envelope?.data as SimpleAnalyticsPayload | null | undefined;
-  if (ga4?.sections?.totals?.ok) {
+  if (ga4?.sections?.daily?.ok) {
+    items.push({
+      label: 'Visitors today',
+      value: count(ga4.sections.daily.today.totalUsers),
+      hint: `Yesterday: ${count(ga4.sections.daily.yesterday.totalUsers)}`,
+    });
+  } else if (ga4?.sections?.totals?.ok) {
     items.push({
       label: 'Sessions',
       value: count(ga4.sections.totals.sessions),
@@ -279,7 +285,23 @@ function buildSummary(states: Record<string, SourceState>): SummaryItem[] {
   }
 
   const gsc = states.searchConsole?.envelope?.data as SearchConsolePayload | null | undefined;
-  if (gsc?.totals) {
+  if (gsc?.daily?.today || gsc?.daily?.yesterday) {
+    const todayClicks = gsc.daily.today ? count(gsc.daily.today.clicks) : 'Pending';
+    const yesterdayClicks = gsc.daily.yesterday ? count(gsc.daily.yesterday.clicks) : 'Pending';
+    items.push({
+      label: 'Search clicks today',
+      value: todayClicks,
+      hint: `Yesterday: ${yesterdayClicks}`,
+    });
+  } else if (gsc?.daily?.latest) {
+    items.push({
+      label: `Search clicks (${shortDate(gsc.daily.latest.date)})`,
+      value: count(gsc.daily.latest.clicks),
+      hint: gsc.daily.previous
+        ? `Prior day: ${count(gsc.daily.previous.clicks)}`
+        : 'Latest available (GSC lag)',
+    });
+  } else if (gsc?.totals) {
     items.push({
       label: 'Search clicks',
       value: count(gsc.totals.clicks),
@@ -288,8 +310,16 @@ function buildSummary(states: Record<string, SourceState>): SummaryItem[] {
   }
 
   const ads = states.adsense?.envelope?.data as AdSensePayload | null | undefined;
+  const adsDaily = ads?.sections?.daily;
   const adsSummary = ads?.sections?.summary;
-  if (adsSummary?.ok && adsSummary.estimatedEarnings !== undefined) {
+  if (adsDaily?.ok && (adsDaily.today || adsDaily.yesterday)) {
+    const currency = adsDaily.currency ?? (adsSummary?.ok ? adsSummary.currency : null);
+    items.push({
+      label: 'Ad revenue today',
+      value: adsDaily.today ? money(adsDaily.today.estimatedEarnings, currency) : money(0, currency),
+      hint: `Yesterday: ${adsDaily.yesterday ? money(adsDaily.yesterday.estimatedEarnings, currency) : money(0, currency)}`,
+    });
+  } else if (adsSummary?.ok && adsSummary.estimatedEarnings !== undefined) {
     items.push({
       label: 'Ad revenue',
       value: money(adsSummary.estimatedEarnings, adsSummary.currency),

@@ -83,8 +83,15 @@ function checkCredentials(key, env) {
       return Boolean(env.OPENROUTER_API_KEY);
     case 'searchConsole':
     case 'ga4':
-    case 'adsense':
       return Boolean(env.GOOGLE_SERVICE_ACCOUNT_JSON_BASE64);
+    case 'adsense': {
+      const hasOAuth = Boolean(
+        env.ADSENSE_REFRESH_TOKEN &&
+          (env.ADSENSE_CLIENT_ID || env.GOOGLE_CLIENT_ID) &&
+          (env.ADSENSE_CLIENT_SECRET || env.GOOGLE_CLIENT_SECRET),
+      );
+      return hasOAuth || Boolean(env.GOOGLE_SERVICE_ACCOUNT_JSON_BASE64);
+    }
     case 'simpleAnalytics':
       return Boolean(env.SIMPLE_ANALYTICS_API_KEY);
     default:
@@ -131,6 +138,11 @@ export function loadConfig() {
     GSC_SITE_URL: envStr('GSC_SITE_URL'),
     GA4_PROPERTY_ID: envStr('GA4_PROPERTY_ID'),
     ADSENSE_ACCOUNT_ID: envStr('ADSENSE_ACCOUNT_ID'),
+    ADSENSE_REFRESH_TOKEN: envStr('ADSENSE_REFRESH_TOKEN'),
+    ADSENSE_CLIENT_ID: envStr('ADSENSE_CLIENT_ID'),
+    ADSENSE_CLIENT_SECRET: envStr('ADSENSE_CLIENT_SECRET'),
+    GOOGLE_CLIENT_ID: envStr('GOOGLE_CLIENT_ID'),
+    GOOGLE_CLIENT_SECRET: envStr('GOOGLE_CLIENT_SECRET'),
     SIMPLE_ANALYTICS_SITE: envStr('SIMPLE_ANALYTICS_SITE'),
     SIMPLE_ANALYTICS_API_KEY: envStr('SIMPLE_ANALYTICS_API_KEY'),
     GOOGLE_SERVICE_ACCOUNT_JSON_BASE64: envStr('GOOGLE_SERVICE_ACCOUNT_JSON_BASE64'),

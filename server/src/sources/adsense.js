@@ -1,4 +1,4 @@
-import { getAccessToken } from '../lib/google.js';
+import { getAccessToken, getOAuthAccessToken } from '../lib/google.js';
 
 /**
  * Google AdSense source: 30-day estimated earnings, page views and audience.
@@ -119,7 +119,7 @@ function decodeRow(row, index) {
 
   return {
     date: pick('DATE') ?? null,
-    estimatedEarningsMicros: num(pick('ESTIMATED_EARNINGS')),
+    estimatedEarnings: num(pick('ESTIMATED_EARNINGS')),
     pageViews: num(pick('PAGE_VIEWS')),
     impressions: num(pick('IMPRESSIONS')),
     clicks: num(pick('CLICKS')),
@@ -132,8 +132,8 @@ function decodeRow(row, index) {
  * 30-day totals. Rows are decoded by header name; a missing or empty `rows`
  * array is a legitimate empty result (zeros), not an error.
  *
- * Earnings are converted from micros to currency units (÷ 1e6) and the
- * currency code carried through.
+ * AdSense Management API v2 returns `METRIC_CURRENCY` values directly in
+ * account currency units (e.g. `"8.27"` USD, not micros).
  */
 export function shapeReport(report, { days = DEFAULT_LOOKBACK_DAYS } = {}) {
   const headers = report?.headers ?? [];
@@ -143,21 +143,21 @@ export function shapeReport(report, { days = DEFAULT_LOOKBACK_DAYS } = {}) {
   const rawRows = Array.isArray(report?.rows) ? report.rows : [];
   const decoded = rawRows.map((row) => decodeRow(row, index));
 
-  let earningsMicros = 0;
+  let earningsTotal = 0;
   let pageViews = 0;
   let impressions = 0;
   let clicks = 0;
 
   const daily = decoded
     .map((row) => {
-      earningsMicros += row.estimatedEarningsMicros ?? 0;
+      earningsTotal += row.estimatedEarnings ?? 0;
       pageViews += row.pageViews ?? 0;
       impressions += row.impressions ?? 0;
       clicks += row.clicks ?? 0;
 
       return {
         date: row.date,
-        estimatedEarnings: microsToUnits(row.estimatedEarningsMicros),
+        estimatedEarnings: round(row.estimatedEarnings),
         pageViews: row.pageViews,
         impressions: row.impressions,
         clicks: row.clicks,
@@ -168,7 +168,7 @@ export function shapeReport(report, { days = DEFAULT_LOOKBACK_DAYS } = {}) {
 
   // The summary rolls the per-day numbers up. RPM is a ratio, so recompute it
   // from the summed totals rather than summing per-day RPMs.
-  const estimatedEarnings = microsToUnits(earningsMicros);
+  const estimatedEarnings = round(earningsTotal);
   const rpm =
     pageViews > 0 && Number.isFinite(estimatedEarnings)
       ? round((estimatedEarnings / pageViews) * 1000)
@@ -288,7 +288,21 @@ export async function fetchAdSense(
   const stamp = now() ?? new Date();
   const period = periodFor(days, stamp);
 
-  const getToken = tokenFn ?? ((scope, options) => getAccessToken(scope, options));
+  const getToken =
+    tokenFn ??
+    ((scope, options) => {
+      if (config.refreshToken) {
+        return getOAuthAccessToken(
+          {
+            clientId: config.clientId,
+            clientSecret: config.clientSecret,
+            refreshToken: config.refreshToken,
+          },
+          options,
+        );
+      }
+      return getAccessToken(scope, options);
+    });
 
   const sections = {};
   let token;
@@ -311,12 +325,28 @@ export async function fetchAdSense(
   }
 
   const shaped = shapeReport(reportResult.report, { days });
+  const todayDate = period.endDate;
+  const yesterdayUtc = new Date(`${todayDate}T00:00:00Z`);
+  yesterdayUtc.setUTCDate(yesterdayUtc.getUTCDate() - 1);
+  const yesterdayDate = isoDate(yesterdayUtc);
+
+  const today = shaped.daily.find((row) => row.date === todayDate) ?? null;
+  const yesterday = shaped.daily.find((row) => row.date === yesterdayDate) ?? null;
+
   sections.summary = {
     ok: true,
     currency: shaped.currency,
     ...shaped.summary,
   };
-  sections.daily = { ok: true, currency: shaped.currency, rows: shaped.daily };
+  sections.daily = {
+    ok: true,
+    currency: shaped.currency,
+    todayDate,
+    yesterdayDate,
+    today,
+    yesterday,
+    rows: shaped.daily,
+  };
 
   // The whole source is ok if any section succeeded.
   const ok = Boolean(sections.summary?.ok || sections.daily?.ok);
@@ -329,8 +359,14 @@ export async function fetchAdSense(
  * account id is read from the environment first, then the mounted config.
  */
 export function adsenseConfigFromApp(appConfig, env = process.env) {
-  return {
+  const config = {
     accountId:
       env.ADSENSE_ACCOUNT_ID ?? appConfig?.sources?.adsense?.config?.accountId ?? null,
   };
+  if (env.ADSENSE_REFRESH_TOKEN) {
+    config.refreshToken = env.ADSENSE_REFRESH_TOKEN;
+    config.clientId = env.ADSENSE_CLIENT_ID ?? env.GOOGLE_CLIENT_ID ?? null;
+    config.clientSecret = env.ADSENSE_CLIENT_SECRET ?? env.GOOGLE_CLIENT_SECRET ?? null;
+  }
+  return config;
 }

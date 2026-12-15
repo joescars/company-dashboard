@@ -27,6 +27,12 @@ const API_BASE = 'https://analyticsdata.googleapis.com/v1beta';
 /** GA4 accepts these relative date literals in a `dateRanges` entry. */
 export const DATE_RANGE = { startDate: '28daysAgo', endDate: 'today' };
 
+/** Named date ranges for the Today vs. Yesterday comparison (property timezone). */
+export const DAILY_DATE_RANGES = [
+  { name: 'today', startDate: 'today', endDate: 'today' },
+  { name: 'yesterday', startDate: 'yesterday', endDate: 'yesterday' },
+];
+
 /** Metrics requested for the 28-day totals report, in order. */
 export const TOTAL_METRICS = [
   'sessions',
@@ -35,6 +41,9 @@ export const TOTAL_METRICS = [
   'engagementRate',
   'averageSessionDuration',
 ];
+
+/** Metrics requested for the Today vs. Yesterday report, in order. */
+export const DAILY_METRICS = ['totalUsers', 'sessions', 'screenPageViews'];
 
 /** Metrics/dimensions requested for the top-pages report. */
 export const TOP_PAGE_DIMENSIONS = ['pagePath'];
@@ -115,6 +124,32 @@ export function shapeTopPages(data) {
       sessions: num(row?.metricValues?.[1]?.value),
     }))
     .sort((a, b) => (num(b.screenPageViews) ?? 0) - (num(a.screenPageViews) ?? 0));
+}
+
+/**
+ * Reduce the Today vs. Yesterday `runReport` response into `{ today, yesterday }`.
+ *
+ * When multiple named `dateRanges` are passed with no explicit dimensions, GA4
+ * returns a `dateRange` dimension value matching each range's `name`. Ranges
+ * with zero traffic are omitted by GA4, so an absent range normalizes to zeros.
+ */
+export function shapeDaily(data) {
+  const rows = Array.isArray(data?.rows) ? data.rows : [];
+  const byRange = new Map();
+  for (const row of rows) {
+    const label = row?.dimensionValues?.[0]?.value;
+    if (!label) continue;
+    byRange.set(label, {
+      totalUsers: metricAt(row, 0) ?? 0,
+      sessions: metricAt(row, 1) ?? 0,
+      screenPageViews: metricAt(row, 2) ?? 0,
+    });
+  }
+  const zero = () => ({ totalUsers: 0, sessions: 0, screenPageViews: 0 });
+  return {
+    today: byRange.get('today') ?? zero(),
+    yesterday: byRange.get('yesterday') ?? zero(),
+  };
 }
 
 /** Map a metric name to its 0-based position in the requested metric list. */
@@ -203,7 +238,7 @@ export async function fetchGa4(config, { fetchImpl, now = () => new Date(), ...r
       ok: false,
       fetchedAt: stamp.toISOString(),
       period: { ...DATE_RANGE },
-      sections: { totals: failure, topPages: { ...failure } },
+      sections: { totals: failure, topPages: { ...failure }, daily: { ...failure } },
     };
   }
 
@@ -243,7 +278,21 @@ export async function fetchGa4(config, { fetchImpl, now = () => new Date(), ...r
     : topPagesResult;
   if (!sections.topPages.ok) errors.topPages = sections.topPages.error;
 
-  const ok = Boolean(sections.totals?.ok || sections.topPages?.ok);
+  const dailyResult = await runReport(
+    'daily',
+    propertyId,
+    {
+      dateRanges: DAILY_DATE_RANGES,
+      metrics: DAILY_METRICS.map((name) => ({ name })),
+    },
+    { token, fetchImpl: doFetch },
+  );
+  sections.daily = dailyResult.ok
+    ? { ok: true, ...shapeDaily(dailyResult.data) }
+    : dailyResult;
+  if (!sections.daily.ok) errors.daily = sections.daily.error;
+
+  const ok = Boolean(sections.totals?.ok || sections.topPages?.ok || sections.daily?.ok);
 
   return {
     ok,

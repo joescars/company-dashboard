@@ -21,8 +21,10 @@ const EXPIRY_SKEW_SECONDS = 60;
 /** Credentials are resolved once and memoized; the key never leaves memory. */
 let cachedCredentials = null;
 
-/** Live access tokens keyed by scope, with an epoch-second expiry. */
+/** Live access tokens keyed by scope (or oauth key), with an epoch-second expiry. */
 const tokenCache = new Map();
+
+const REFRESH_TOKEN_GRANT_TYPE = 'refresh_token';
 
 /** Raised for anything the operator can fix (missing/malformed credentials). */
 export class GoogleCredentialError extends Error {
@@ -206,4 +208,70 @@ async function requestToken(scope, fetchImpl, now) {
   });
 
   return body.access_token;
+}
+
+/**
+ * Exchange an OAuth 2.0 user refresh token for a short-lived access token
+ * (required by Google APIs such as AdSense Management API v2 that do not
+ * accept service accounts). Cached in memory until ~60s before expiry.
+ */
+export async function getOAuthAccessToken(
+  { clientId, clientSecret, refreshToken, tokenUri = TOKEN_ENDPOINT },
+  { fetchImpl = fetch, now = Date.now() } = {},
+) {
+  if (!clientId || !clientSecret || !refreshToken) {
+    throw new GoogleCredentialError(
+      'Google OAuth refresh-token credentials are incomplete: set ' +
+        'ADSENSE_REFRESH_TOKEN and GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET ' +
+        '(or ADSENSE_CLIENT_ID / ADSENSE_CLIENT_SECRET).',
+    );
+  }
+
+  const cacheKey = `oauth:${clientId}:${crypto.createHash('sha256').update(refreshToken).digest('hex').slice(0, 12)}`;
+  const cached = tokenCache.get(cacheKey);
+  if (cached && cached.expiresAtMs - EXPIRY_SKEW_SECONDS * 1000 > now) {
+    return cached.token;
+  }
+  if (cached?.inflight) return cached.inflight;
+
+  const inflight = (async () => {
+    const response = await fetchImpl(tokenUri, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: REFRESH_TOKEN_GRANT_TYPE,
+        client_id: clientId,
+        client_secret: clientSecret,
+        refresh_token: refreshToken,
+      }).toString(),
+    });
+
+    const text = await response.text();
+    let body;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = null;
+    }
+
+    if (!response.ok || !body?.access_token) {
+      const detail = body?.error_description || body?.error || text || `HTTP ${response.status}`;
+      throw new Error(`Google OAuth token refresh failed: ${detail}`);
+    }
+
+    const expiresIn = Number(body.expires_in) || 3600;
+    tokenCache.set(cacheKey, {
+      token: body.access_token,
+      expiresAtMs: now + expiresIn * 1000,
+    });
+    return body.access_token;
+  })();
+
+  tokenCache.set(cacheKey, { ...cached, inflight });
+  try {
+    return await inflight;
+  } catch (error) {
+    tokenCache.delete(cacheKey);
+    throw error;
+  }
 }

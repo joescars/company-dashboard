@@ -1,5 +1,8 @@
 import 'dotenv/config';
 import { createApp } from './src/app.js';
+import { runMigrations } from './src/lib/db.js';
+
+runMigrations();
 
 const port = Number(process.env.PORT || 8080);
 const app = createApp();

@@ -145,6 +145,7 @@ export function SearchConsolePanel({ payload }: { payload: SearchConsolePayload 
   }
 
   const totals = payload.totals;
+  const daily = payload.daily;
   const rows = (payload.queries ?? []).slice(0, 8).map((row) => ({
     query: row.keys?.[0] ?? '—',
     clicks: count(row.clicks),
@@ -155,9 +156,34 @@ export function SearchConsolePanel({ payload }: { payload: SearchConsolePayload 
 
   return (
     <>
+      {daily ? (
+        <div className="stat-row">
+          <Stat
+            label="Today (clicks)"
+            value={daily.today ? count(daily.today.clicks) : 'Pending'}
+            hint={
+              daily.today
+                ? `${count(daily.today.impressions)} impr. · prelim.`
+                : 'GSC data lags 24–48h'
+            }
+          />
+          <Stat
+            label="Yesterday (clicks)"
+            value={daily.yesterday ? count(daily.yesterday.clicks) : 'Pending'}
+            hint={
+              daily.yesterday
+                ? `${count(daily.yesterday.impressions)} impr. · pos ${position(daily.yesterday.position)}`
+                : daily.latest
+                  ? `Latest (${daily.latest.date}): ${count(daily.latest.clicks)} clicks`
+                  : 'Waiting on GSC'
+            }
+          />
+        </div>
+      ) : null}
+
       <div className="stat-row">
-        <Stat label="Clicks" value={count(totals?.clicks)} />
-        <Stat label="Impressions" value={count(totals?.impressions)} />
+        <Stat label="28d clicks" value={count(totals?.clicks)} />
+        <Stat label="28d impressions" value={count(totals?.impressions)} />
         <Stat label="CTR" value={percentFromRatio(totals?.ctr, 1)} />
         <Stat label="Avg. position" value={position(totals?.position)} />
       </div>
@@ -179,15 +205,35 @@ export function SearchConsolePanel({ payload }: { payload: SearchConsolePayload 
 /* -------------------------------- GA4 -------------------------------- */
 
 export function Ga4Panel({ payload }: { payload: Ga4Payload }) {
+  const daily = payload.sections?.daily;
   const totals = payload.sections?.totals;
   const topPages = payload.sections?.topPages;
 
   return (
     <>
+      {daily?.ok ? (
+        <div className="stat-row">
+          <Stat
+            label="Visitors today"
+            value={count(daily.today.totalUsers)}
+            hint={deltaHint(daily.today.totalUsers, daily.yesterday.totalUsers)}
+          />
+          <Stat
+            label="Visitors yesterday"
+            value={count(daily.yesterday.totalUsers)}
+            hint={`${count(daily.yesterday.screenPageViews)} views`}
+          />
+          <Stat label="Views today" value={count(daily.today.screenPageViews)} />
+          <Stat label="Sessions today" value={count(daily.today.sessions)} />
+        </div>
+      ) : null}
+
+      {daily && !daily.ok ? sectionFailure('Today vs. yesterday', daily.error) : null}
+
       <div className="stat-row">
-        <Stat label="Sessions" value={totals?.ok ? count(totals.sessions) : '—'} />
-        <Stat label="Users" value={totals?.ok ? count(totals.totalUsers) : '—'} />
-        <Stat label="Page views" value={totals?.ok ? count(totals.screenPageViews) : '—'} />
+        <Stat label="28d sessions" value={totals?.ok ? count(totals.sessions) : '—'} />
+        <Stat label="28d users" value={totals?.ok ? count(totals.totalUsers) : '—'} />
+        <Stat label="28d views" value={totals?.ok ? count(totals.screenPageViews) : '—'} />
         <Stat
           label="Engagement"
           value={totals?.ok ? percentFromRatio(totals.engagementRate) : '—'}
@@ -226,22 +272,46 @@ export function Ga4Panel({ payload }: { payload: Ga4Payload }) {
 export function AdSensePanel({ payload }: { payload: AdSensePayload }) {
   const summary = payload.sections?.summary;
   const daily = payload.sections?.daily;
+  const currency = (daily?.ok ? daily.currency : null) ?? (summary?.ok ? summary.currency : null);
+  const dailyRows = daily?.ok ? (daily.rows ?? daily.days ?? []) : [];
 
   return (
     <>
+      {daily?.ok ? (
+        <div className="stat-row">
+          <Stat
+            label="Revenue today"
+            value={money(daily.today?.estimatedEarnings ?? 0, currency)}
+            hint={deltaHint(
+              daily.today?.estimatedEarnings ?? null,
+              daily.yesterday?.estimatedEarnings ?? null,
+            )}
+          />
+          <Stat
+            label="Revenue yesterday"
+            value={money(daily.yesterday?.estimatedEarnings ?? 0, currency)}
+            hint={
+              daily.yesterday?.rpm !== null && daily.yesterday?.rpm !== undefined
+                ? `RPM ${money(daily.yesterday.rpm, currency)}`
+                : undefined
+            }
+          />
+        </div>
+      ) : null}
+
       <div className="stat-row">
         <Stat
-          label="Estimated earnings"
+          label="30d earnings"
           value={summary?.ok ? money(summary.estimatedEarnings, summary.currency) : '—'}
         />
-        <Stat label="RPM" value={summary?.ok ? money(summary.rpm, summary.currency) : '—'} />
-        <Stat label="Clicks" value={summary?.ok ? count(summary.clicks) : '—'} />
-        <Stat label="Impressions" value={summary?.ok ? count(summary.impressions) : '—'} />
+        <Stat label="30d RPM" value={summary?.ok ? money(summary.rpm, summary.currency) : '—'} />
+        <Stat label="30d clicks" value={summary?.ok ? count(summary.clicks) : '—'} />
+        <Stat label="30d impressions" value={summary?.ok ? count(summary.impressions) : '—'} />
       </div>
 
-      {daily?.ok ? (
+      {daily?.ok && dailyRows.length > 0 ? (
         <Sparkline
-          values={daily.days.map((day) => day.estimatedEarnings ?? 0)}
+          values={dailyRows.map((day) => day.estimatedEarnings ?? 0)}
           label="Daily estimated earnings"
         />
       ) : null}

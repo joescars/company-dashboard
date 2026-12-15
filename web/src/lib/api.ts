@@ -160,14 +160,37 @@ export interface OpenRouterPayload {
   errors: Record<string, string> | null;
 }
 
+export interface SearchConsoleDailyRow {
+  date: string;
+  clicks: number;
+  impressions: number;
+  ctr: number;
+  position: number;
+}
+
 export interface SearchConsolePayload {
   ok: boolean;
   period?: { startDate: string; endDate: string };
   /** `ctr` is a ratio (0.0336), exactly as the Search Console API returns it. */
   totals?: { clicks: number; impressions: number; ctr: number; position: number };
+  daily?: {
+    todayDate: string;
+    yesterdayDate: string;
+    today: SearchConsoleDailyRow | null;
+    yesterday: SearchConsoleDailyRow | null;
+    latest: SearchConsoleDailyRow | null;
+    previous: SearchConsoleDailyRow | null;
+    rows: SearchConsoleDailyRow[];
+  };
   queries?: { keys: string[]; clicks: number; impressions: number; ctr: number; position: number }[];
   pages?: { keys: string[]; clicks: number; impressions: number; ctr: number; position: number }[];
   error?: string;
+}
+
+export interface Ga4DailyBucket {
+  totalUsers: number | null;
+  sessions: number | null;
+  screenPageViews: number | null;
 }
 
 export interface Ga4Payload {
@@ -185,8 +208,21 @@ export interface Ga4Payload {
     topPages?: Section<{
       pages: { pagePath: string | null; screenPageViews: number | null; sessions: number | null }[];
     }>;
+    daily?: Section<{
+      today: Ga4DailyBucket;
+      yesterday: Ga4DailyBucket;
+    }>;
   };
   errors: Record<string, string> | null;
+}
+
+export interface AdSenseDailyRow {
+  date: string;
+  estimatedEarnings: number | null;
+  pageViews: number | null;
+  impressions: number | null;
+  clicks: number | null;
+  rpm?: number | null;
 }
 
 export interface AdSensePayload {
@@ -204,13 +240,12 @@ export interface AdSensePayload {
     }>;
     daily?: Section<{
       currency: string | null;
-      days: {
-        date: string;
-        estimatedEarnings: number | null;
-        pageViews: number | null;
-        impressions: number | null;
-        clicks: number | null;
-      }[];
+      todayDate?: string;
+      yesterdayDate?: string;
+      today?: AdSenseDailyRow | null;
+      yesterday?: AdSenseDailyRow | null;
+      rows?: AdSenseDailyRow[];
+      days?: AdSenseDailyRow[];
     }>;
   };
   errors: Record<string, string> | null;

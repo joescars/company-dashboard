@@ -23,6 +23,9 @@ export function createApp({ config = loadConfig(), sessionStore, sessionSecret }
   const app = express();
 
   app.disable('x-powered-by');
+  // Behind an HTTPS reverse proxy, Express must trust X-Forwarded-Proto so
+  // express-session sets Secure cookies instead of looping on login.
+  app.set('trust proxy', 1);
   app.use(securityHeaders());
   app.use(express.json({ limit: '256kb' }));
 

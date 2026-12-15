@@ -138,6 +138,21 @@ export const ENV_GROUPS = [
         description: 'AdSense publisher account ID (pub-…).',
         live: false,
       },
+      {
+        name: 'ADSENSE_REFRESH_TOKEN',
+        description: 'OAuth 2.0 refresh token with adsense.readonly scope (required by AdSense API v2).',
+        live: false,
+      },
+      {
+        name: 'ADSENSE_CLIENT_ID',
+        description: 'Optional OAuth client ID for AdSense (defaults to GOOGLE_CLIENT_ID).',
+        live: false,
+      },
+      {
+        name: 'ADSENSE_CLIENT_SECRET',
+        description: 'Optional OAuth client secret for AdSense (defaults to GOOGLE_CLIENT_SECRET).',
+        live: false,
+      },
     ],
   },
   {

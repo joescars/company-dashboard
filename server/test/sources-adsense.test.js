@@ -121,8 +121,8 @@ function reportBody({ headersOrder = 'canonical' } = {}) {
   };
 
   const dayRows = [
-    { DATE: '2026-11-02', ESTIMATED_EARNINGS: '2500000', PAGE_VIEWS: '1500', IMPRESSIONS: '4000', CLICKS: '75', PAGE_VIEWS_RPM: '1666666' },
-    { DATE: '2026-11-01', ESTIMATED_EARNINGS: '1000000', PAGE_VIEWS: '1000', IMPRESSIONS: '3000', CLICKS: '50', PAGE_VIEWS_RPM: '1000000' },
+    { DATE: '2026-11-02', ESTIMATED_EARNINGS: '2.50', PAGE_VIEWS: '1500', IMPRESSIONS: '4000', CLICKS: '75', PAGE_VIEWS_RPM: '1.67' },
+    { DATE: '2026-11-01', ESTIMATED_EARNINGS: '1.00', PAGE_VIEWS: '1000', IMPRESSIONS: '3000', CLICKS: '50', PAGE_VIEWS_RPM: '1.00' },
   ];
 
   const headers = headersOrder === 'canonical' ? canonical : [...canonical].reverse();
@@ -346,7 +346,7 @@ test('normalizeAccountId strips a leading accounts/ prefix only', () => {
   assert.equal(normalizeAccountId(null), '');
 });
 
-test('shapeReport normalizes rows, converts micros and sorts ascending', () => {
+test('shapeReport normalizes rows, parses currency units and sorts ascending', () => {
   const shaped = shapeReport({
     headers: [
       { name: 'DATE', type: 'DIMENSION' },
@@ -354,8 +354,8 @@ test('shapeReport normalizes rows, converts micros and sorts ascending', () => {
       { name: 'PAGE_VIEWS', type: 'METRIC_TALLY' },
     ],
     rows: [
-      { cells: [{ value: '2026-11-03' }, { value: '500000' }, { value: '10' }] },
-      { cells: [{ value: '2026-11-01' }, { value: '1000000' }, { value: '5' }] },
+      { cells: [{ value: '2026-11-03' }, { value: '0.50' }, { value: '10' }] },
+      { cells: [{ value: '2026-11-01' }, { value: '1.00' }, { value: '5' }] },
     ],
   });
 
@@ -374,7 +374,7 @@ test('shapeReport normalizes rows, converts micros and sorts ascending', () => {
 test('shapeReport tolerates a bare-array row shape and missing headers', () => {
   const shaped = shapeReport({
     headers: [{ name: 'ESTIMATED_EARNINGS', type: 'METRIC_CURRENCY', currencyCode: 'USD' }],
-    rows: [['2000000']],
+    rows: [['2.00']],
   });
   assert.equal(shaped.daily.length, 1);
   assert.equal(shaped.daily[0].date, null, 'a row with no DATE header has a null date');
@@ -414,4 +414,58 @@ test('adsenseConfigFromApp reads the environment first, then config', () => {
   });
 
   assert.deepEqual(adsenseConfigFromApp(undefined, {}), { accountId: null });
+
+  assert.deepEqual(
+    adsenseConfigFromApp(
+      {},
+      {
+        ADSENSE_ACCOUNT_ID: ACCOUNT_ID,
+        ADSENSE_REFRESH_TOKEN: 'rt-123',
+        GOOGLE_CLIENT_ID: 'cid',
+        GOOGLE_CLIENT_SECRET: 'csec',
+      },
+    ),
+    {
+      accountId: ACCOUNT_ID,
+      refreshToken: 'rt-123',
+      clientId: 'cid',
+      clientSecret: 'csec',
+    },
+  );
+});
+
+test('fetchAdSense exposes today and yesterday rows from the daily report', async () => {
+  const report = {
+    headers: [
+      { name: 'DATE', type: 'DIMENSION' },
+      { name: 'ESTIMATED_EARNINGS', type: 'METRIC_CURRENCY', currencyCode: 'USD' },
+      { name: 'PAGE_VIEWS', type: 'METRIC_TALLY' },
+      { name: 'IMPRESSIONS', type: 'METRIC_TALLY' },
+      { name: 'CLICKS', type: 'METRIC_TALLY' },
+      { name: 'PAGE_VIEWS_RPM', type: 'METRIC_CURRENCY', currencyCode: 'USD' },
+    ],
+    rows: [
+      { cells: [{ value: '2026-12-14' }, { value: '12.50' }, { value: '1000' }, { value: '3000' }, { value: '20' }, { value: '12.5' }] },
+      { cells: [{ value: '2026-12-15' }, { value: '4.20' }, { value: '400' }, { value: '1200' }, { value: '8' }, { value: '10.5' }] },
+    ],
+  };
+
+  const result = await fetchAdSense(
+    { accountId: ACCOUNT_ID },
+    {
+      now: () => new Date('2026-12-15T14:00:00Z'),
+      tokenFn: async () => 'stub-token',
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => report,
+      }),
+    },
+  );
+
+  assert.equal(result.ok, true);
+  assert.equal(result.sections.daily.todayDate, '2026-12-15');
+  assert.equal(result.sections.daily.yesterdayDate, '2026-12-14');
+  assert.equal(result.sections.daily.today.estimatedEarnings, 4.2);
+  assert.equal(result.sections.daily.yesterday.estimatedEarnings, 12.5);
 });
