@@ -208,6 +208,9 @@ export interface Ga4Payload {
     topPages?: Section<{
       pages: { pagePath: string | null; screenPageViews: number | null; sessions: number | null }[];
     }>;
+    topReferrers?: Section<{
+      referrers: { source: string | null; sessions: number | null; totalUsers: number | null }[];
+    }>;
     daily?: Section<{
       today: Ga4DailyBucket;
       yesterday: Ga4DailyBucket;

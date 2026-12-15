@@ -91,10 +91,11 @@ function stubFetch(script) {
   };
 }
 
-/** Distinguish the totals, top-pages, and daily reports by request body. */
+/** Distinguish the totals, top-pages, top-referrers, and daily reports by request body. */
 function reportKind(url, init) {
   if (!url.includes(':runReport')) return null;
   const body = JSON.parse(init.body);
+  if (body.dimensions?.[0]?.name === 'sessionSource') return 'referrers';
   if (body.dimensions) return 'pages';
   if (Array.isArray(body.dateRanges) && body.dateRanges.length > 1) return 'daily';
   return 'totals';
@@ -128,11 +129,21 @@ const DAILY_BODY = {
   ],
 };
 
+const REFERRERS_BODY = {
+  rows: [
+    { dimensionValues: [{ value: 'google' }], metricValues: [{ value: '900' }, { value: '750' }] },
+    { dimensionValues: [{ value: '(direct)' }], metricValues: [{ value: '250' }, { value: '200' }] },
+  ],
+};
+
 function totalsMatcher(body = TOTALS_BODY) {
   return { match: (url, init) => reportKind(url, init) === 'totals', response: () => jsonResponse(body) };
 }
 function pagesMatcher(body = PAGES_BODY) {
   return { match: (url, init) => reportKind(url, init) === 'pages', response: () => jsonResponse(body) };
+}
+function referrersMatcher(body = REFERRERS_BODY) {
+  return { match: (url, init) => reportKind(url, init) === 'referrers', response: () => jsonResponse(body) };
 }
 function dailyMatcher(body = DAILY_BODY) {
   return { match: (url, init) => reportKind(url, init) === 'daily', response: () => jsonResponse(body) };
@@ -144,7 +155,7 @@ test('SOURCE_KEY and SCOPE are the GA4 constants', () => {
 });
 
 test('fetches totals and top pages and converts every metric to a number', async () => {
-  const stub = stubFetch([totalsMatcher(), pagesMatcher(), dailyMatcher()]);
+  const stub = stubFetch([totalsMatcher(), pagesMatcher(), referrersMatcher(), dailyMatcher()]);
   try {
     const result = await fetchGa4({ propertyId: PROPERTY_ID }, { fetchImpl: globalThis.fetch });
 
@@ -167,15 +178,20 @@ test('fetches totals and top pages and converts every metric to a number', async
     assert.deepEqual(topPages.pages[0], { pagePath: '/', screenPageViews: 1500, sessions: 800 });
     assert.equal(typeof topPages.pages[0].screenPageViews, 'number');
 
+    const topReferrers = result.sections.topReferrers;
+    assert.equal(topReferrers.ok, true);
+    assert.equal(topReferrers.referrers.length, 2);
+    assert.deepEqual(topReferrers.referrers[0], { source: 'google', sessions: 900, totalUsers: 750 });
+
     const daily = result.sections.daily;
     assert.equal(daily.ok, true);
     assert.deepEqual(daily.today, { totalUsers: 140, sessions: 185, screenPageViews: 420 });
     assert.deepEqual(daily.yesterday, { totalUsers: 210, sessions: 260, screenPageViews: 610 });
 
-    // All three report calls hit the property-scoped runReport endpoint with a
+    // All four report calls hit the property-scoped runReport endpoint with a
     // bearer token from the shared helper.
     const reports = stub.calls.filter((c) => c.url.includes(':runReport'));
-    assert.equal(reports.length, 3);
+    assert.equal(reports.length, 4);
     for (const call of reports) {
       assert.match(call.url, new RegExp(`/properties/${PROPERTY_ID}:runReport$`));
       assert.equal(call.init.headers.authorization, `Bearer ${FAKE_TOKEN}`);
@@ -186,7 +202,7 @@ test('fetches totals and top pages and converts every metric to a number', async
 });
 
 test('a properties/ prefix is stripped from the report path', async () => {
-  const stub = stubFetch([totalsMatcher(), pagesMatcher(), dailyMatcher()]);
+  const stub = stubFetch([totalsMatcher(), pagesMatcher(), referrersMatcher(), dailyMatcher()]);
   try {
     const result = await fetchGa4(
       { propertyId: `properties/${PROPERTY_ID}` },
@@ -225,6 +241,7 @@ test('an HTTP 500 on the totals report leaves top pages ok', async () => {
       response: () => jsonResponse({ error: { message: 'backend error' } }, { status: 500 }),
     },
     pagesMatcher(),
+    referrersMatcher(),
     dailyMatcher(),
   ]);
   try {
@@ -246,6 +263,7 @@ test('an HTTP 500 on the top-pages report leaves totals ok', async () => {
       match: (url, init) => reportKind(url, init) === 'pages',
       response: () => jsonResponse({ error: { message: 'quota exceeded' } }, { status: 500 }),
     },
+    referrersMatcher(),
     dailyMatcher(),
   ]);
   try {
@@ -270,6 +288,10 @@ test('both sections failing makes the source non-ok', async () => {
       response: () => jsonResponse({}, { status: 403 }),
     },
     {
+      match: (url, init) => reportKind(url, init) === 'referrers',
+      response: () => jsonResponse({}, { status: 403 }),
+    },
+    {
       match: (url, init) => reportKind(url, init) === 'daily',
       response: () => jsonResponse({}, { status: 403 }),
     },
@@ -279,6 +301,7 @@ test('both sections failing makes the source non-ok', async () => {
     assert.equal(result.ok, false);
     assert.equal(result.sections.totals.ok, false);
     assert.equal(result.sections.topPages.ok, false);
+    assert.equal(result.sections.topReferrers.ok, false);
     assert.equal(result.sections.daily.ok, false);
   } finally {
     stub.restore();

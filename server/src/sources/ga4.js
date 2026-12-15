@@ -48,7 +48,12 @@ export const DAILY_METRICS = ['totalUsers', 'sessions', 'screenPageViews'];
 /** Metrics/dimensions requested for the top-pages report. */
 export const TOP_PAGE_DIMENSIONS = ['pagePath'];
 export const TOP_PAGE_METRICS = ['screenPageViews', 'sessions'];
-export const TOP_PAGE_LIMIT = 10;
+export const TOP_PAGE_LIMIT = 5;
+
+/** Metrics/dimensions requested for the top-referrers report. */
+export const TOP_REFERRER_DIMENSIONS = ['sessionSource'];
+export const TOP_REFERRER_METRICS = ['sessions', 'totalUsers'];
+export const TOP_REFERRER_LIMIT = 5;
 
 /**
  * Reduce a GA4 property identifier to its bare numeric form.
@@ -124,6 +129,21 @@ export function shapeTopPages(data) {
       sessions: num(row?.metricValues?.[1]?.value),
     }))
     .sort((a, b) => (num(b.screenPageViews) ?? 0) - (num(a.screenPageViews) ?? 0));
+}
+
+/**
+ * Reduce the top-referrers `runReport` response to a sorted list of
+ * `{ source, sessions, totalUsers }` ordered by sessions desc.
+ */
+export function shapeTopReferrers(data) {
+  const rows = Array.isArray(data?.rows) ? data.rows : [];
+  return rows
+    .map((row) => ({
+      source: row?.dimensionValues?.[0]?.value ?? null,
+      sessions: num(row?.metricValues?.[0]?.value),
+      totalUsers: num(row?.metricValues?.[1]?.value),
+    }))
+    .sort((a, b) => (num(b.sessions) ?? 0) - (num(a.sessions) ?? 0));
 }
 
 /**
@@ -238,7 +258,12 @@ export async function fetchGa4(config, { fetchImpl, now = () => new Date(), ...r
       ok: false,
       fetchedAt: stamp.toISOString(),
       period: { ...DATE_RANGE },
-      sections: { totals: failure, topPages: { ...failure }, daily: { ...failure } },
+      sections: {
+        totals: failure,
+        topPages: { ...failure },
+        topReferrers: { ...failure },
+        daily: { ...failure },
+      },
     };
   }
 
@@ -278,6 +303,25 @@ export async function fetchGa4(config, { fetchImpl, now = () => new Date(), ...r
     : topPagesResult;
   if (!sections.topPages.ok) errors.topPages = sections.topPages.error;
 
+  const topReferrersResult = await runReport(
+    'topReferrers',
+    propertyId,
+    {
+      dateRanges: [DATE_RANGE],
+      dimensions: TOP_REFERRER_DIMENSIONS.map((name) => ({ name })),
+      metrics: TOP_REFERRER_METRICS.map((name) => ({ name })),
+      limit: TOP_REFERRER_LIMIT,
+      orderBys: [
+        { metric: { metricName: 'sessions' }, desc: true },
+      ],
+    },
+    { token, fetchImpl: doFetch },
+  );
+  sections.topReferrers = topReferrersResult.ok
+    ? { ok: true, referrers: shapeTopReferrers(topReferrersResult.data) }
+    : topReferrersResult;
+  if (!sections.topReferrers.ok) errors.topReferrers = sections.topReferrers.error;
+
   const dailyResult = await runReport(
     'daily',
     propertyId,
@@ -292,7 +336,9 @@ export async function fetchGa4(config, { fetchImpl, now = () => new Date(), ...r
     : dailyResult;
   if (!sections.daily.ok) errors.daily = sections.daily.error;
 
-  const ok = Boolean(sections.totals?.ok || sections.topPages?.ok || sections.daily?.ok);
+  const ok = Boolean(
+    sections.totals?.ok || sections.topPages?.ok || sections.topReferrers?.ok || sections.daily?.ok,
+  );
 
   return {
     ok,

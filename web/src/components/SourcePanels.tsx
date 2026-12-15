@@ -208,6 +208,7 @@ export function Ga4Panel({ payload }: { payload: Ga4Payload }) {
   const daily = payload.sections?.daily;
   const totals = payload.sections?.totals;
   const topPages = payload.sections?.topPages;
+  const topReferrers = payload.sections?.topReferrers;
 
   return (
     <>
@@ -253,7 +254,7 @@ export function Ga4Panel({ payload }: { payload: Ga4Payload }) {
             { key: 'views', label: 'Views', align: 'end' },
             { key: 'sessions', label: 'Sessions', align: 'end' },
           ]}
-          rows={topPages.pages.slice(0, 6).map((page) => ({
+          rows={topPages.pages.slice(0, 5).map((page) => ({
             page: <code className="mono-clip">{page.pagePath ?? '—'}</code>,
             views: count(page.screenPageViews),
             sessions: count(page.sessions),
@@ -263,6 +264,24 @@ export function Ga4Panel({ payload }: { payload: Ga4Payload }) {
       ) : null}
 
       {topPages && !topPages.ok ? sectionFailure('Top pages', topPages.error) : null}
+
+      {topReferrers?.ok ? (
+        <DataTable
+          columns={[
+            { key: 'source', label: 'Top referrer' },
+            { key: 'sessions', label: 'Sessions', align: 'end' },
+            { key: 'users', label: 'Users', align: 'end' },
+          ]}
+          rows={topReferrers.referrers.slice(0, 5).map((referrer) => ({
+            source: <code className="mono-clip">{referrer.source ?? '—'}</code>,
+            sessions: count(referrer.sessions),
+            users: count(referrer.totalUsers),
+          }))}
+          emptyLabel="No referrer data for this period."
+        />
+      ) : null}
+
+      {topReferrers && !topReferrers.ok ? sectionFailure('Top referrers', topReferrers.error) : null}
     </>
   );
 }
