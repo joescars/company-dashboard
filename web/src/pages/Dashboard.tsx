@@ -60,10 +60,13 @@ const SOURCE_ORDER: { key: SourceKey; title: string }[] = [
   { key: 'simpleAnalytics', title: 'Simple Analytics' },
 ];
 
+const AUTO_REFRESH_MS = 10 * 60 * 1000;
+
 export function Dashboard({ config, csrfToken }: { config: PublicConfig; csrfToken: string }) {
   const [states, setStates] = useState<Record<string, SourceState>>({});
   const [refreshingAll, setRefreshingAll] = useState(false);
   const mounted = useRef(true);
+  const refreshingRef = useRef(false);
 
   const enabledSources = useMemo(
     () => SOURCE_ORDER.filter((source) => config.sources?.[source.key]?.enabled),
@@ -151,6 +154,8 @@ export function Dashboard({ config, csrfToken }: { config: PublicConfig; csrfTok
   );
 
   const refreshAll = useCallback(async () => {
+    if (refreshingRef.current) return;
+    refreshingRef.current = true;
     setRefreshingAll(true);
     try {
       // Sequential on purpose: these are rate-limited third-party APIs, and a
@@ -159,9 +164,24 @@ export function Dashboard({ config, csrfToken }: { config: PublicConfig; csrfTok
         await refreshOne(key);
       }
     } finally {
+      refreshingRef.current = false;
       if (mounted.current) setRefreshingAll(false);
     }
   }, [enabledSources, refreshOne]);
+
+  const refreshAllRef = useRef(refreshAll);
+  refreshAllRef.current = refreshAll;
+
+  useEffect(() => {
+    if (enabledSources.length === 0) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshAllRef.current();
+      }
+    }, AUTO_REFRESH_MS);
+    return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabledSources.map((source) => source.key).join(',')]);
 
   const newestFetch = useMemo(() => {
     const stamps = Object.values(states)
@@ -251,7 +271,7 @@ export function Dashboard({ config, csrfToken }: { config: PublicConfig; csrfTok
 
       <footer className="dashboard__footer">
         <span>
-          Data is read from the local cache; “Refresh” re-fetches from each provider.
+          Auto-refreshes every 10 minutes while open; “Refresh” re-fetches immediately.
         </span>
         {newestFetch ? <span title={newestFetch}>Last updated {dateTime(newestFetch)}</span> : null}
       </footer>
