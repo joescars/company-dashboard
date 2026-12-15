@@ -10,21 +10,18 @@ name: company-dashboard
 
 services:
   dashboard:
-    # Published multi-arch image (linux/amd64 + linux/arm64).
-    # Replace OWNER with the GitHub org/user that publishes the image.
-    image: ghcr.io/OWNER/company-dashboard:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: company-dashboard:local
+    container_name: company-dashboard
     env_file: .env
     ports:
-      - "8080:8080"
+      - "${PORT:-8080}:${PORT:-8080}"
     volumes:
       # SQLite cache — persists across container replacements.
-      - ./data:/app/data
+      - dashboard-data:/app/data
     restart: unless-stopped
 
-    # ---------------------------------------------------------------------
-    # Contributors: comment out `image:` above and uncomment this to build
-    # the image from the local checkout instead of pulling it.
-    # ---------------------------------------------------------------------
-    # build:
-    #   context: .
-    #   dockerfile: Dockerfile
+volumes:
+  dashboard-data:
