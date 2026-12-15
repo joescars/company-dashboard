@@ -172,42 +172,19 @@ export function SearchConsolePanel({ payload }: { payload: SearchConsolePayload 
   const windowLabel =
     activeWindow === 'today' ? 'today' : activeWindow === 'yesterday' ? 'yesterday' : '28d';
 
+  const activeMetrics =
+    activeWindow === 'today'
+      ? daily?.today
+      : activeWindow === 'yesterday'
+        ? daily?.yesterday
+        : totals;
+
+  const isPending = activeWindow !== '28d' && !activeMetrics;
+
   return (
     <>
-      {daily ? (
-        <div className="stat-row">
-          <Stat
-            label="Today (clicks)"
-            value={daily.today ? count(daily.today.clicks) : 'Pending'}
-            hint={
-              daily.today
-                ? `${count(daily.today.impressions)} impr. · prelim.`
-                : 'GSC data lags 24–48h'
-            }
-          />
-          <Stat
-            label="Yesterday (clicks)"
-            value={daily.yesterday ? count(daily.yesterday.clicks) : 'Pending'}
-            hint={
-              daily.yesterday
-                ? `${count(daily.yesterday.impressions)} impr. · pos ${position(daily.yesterday.position)}`
-                : daily.latest
-                  ? `Latest (${daily.latest.date}): ${count(daily.latest.clicks)} clicks`
-                  : 'Waiting on GSC'
-            }
-          />
-        </div>
-      ) : null}
-
-      <div className="stat-row">
-        <Stat label="28d clicks" value={count(totals?.clicks)} />
-        <Stat label="28d impressions" value={count(totals?.impressions)} />
-        <Stat label="CTR" value={percentFromRatio(totals?.ctr, 1)} />
-        <Stat label="Avg. position" value={position(totals?.position)} />
-      </div>
-
-      {hasDailyQueries ? (
-        <div className="query-toggle" role="tablist" aria-label="Top queries range">
+      {daily || hasDailyQueries ? (
+        <div className="query-toggle" role="tablist" aria-label="Search performance range">
           {(
             [
               { key: 'today', label: 'Today' },
@@ -229,6 +206,33 @@ export function SearchConsolePanel({ payload }: { payload: SearchConsolePayload 
           ))}
         </div>
       ) : null}
+
+      <div className="stat-row">
+        <Stat
+          label="Clicks"
+          value={isPending ? 'Pending' : count(activeMetrics?.clicks)}
+          hint={
+            activeWindow === 'today'
+              ? activeMetrics
+                ? `Yesterday: ${count(daily?.yesterday?.clicks)} · prelim.`
+                : 'GSC data lags 24–48h'
+              : activeWindow === 'yesterday' && daily?.yesterdayDate
+                ? daily.yesterdayDate
+                : undefined
+          }
+        />
+        <Stat
+          label="Impressions"
+          value={isPending ? '—' : count(activeMetrics?.impressions)}
+          hint={
+            activeWindow === 'today' && daily?.yesterday
+              ? `Yesterday: ${count(daily.yesterday.impressions)}`
+              : undefined
+          }
+        />
+        <Stat label="CTR" value={isPending ? '—' : percentFromRatio(activeMetrics?.ctr, 1)} />
+        <Stat label="Avg. position" value={isPending ? '—' : position(activeMetrics?.position)} />
+      </div>
 
       <DataTable
         columns={[
@@ -255,13 +259,48 @@ export function Ga4Panel({ payload }: { payload: Ga4Payload }) {
   const topPages = payload.sections?.topPages;
   const topReferrers = payload.sections?.topReferrers;
 
-  const hasWindowedTables = Boolean(
-    (topPages?.ok && (topPages.yesterdayPages || topPages.pages28d)) ||
+  const hasWindowToggle = Boolean(
+    daily?.ok ||
+      (topPages?.ok && (topPages.yesterdayPages || topPages.pages28d)) ||
       (topReferrers?.ok && (topReferrers.yesterdayReferrers || topReferrers.referrers28d)),
   );
-  const activeWindow: Ga4Window = hasWindowedTables ? windowKey : 'today';
+  const activeWindow: Ga4Window = hasWindowToggle ? windowKey : '28d';
   const windowLabel =
     activeWindow === 'today' ? 'today' : activeWindow === 'yesterday' ? 'yesterday' : '28d';
+
+  const activeStats =
+    activeWindow === 'today' && daily?.ok
+      ? {
+          users: daily.today.totalUsers,
+          usersHint: deltaHint(daily.today.totalUsers, daily.yesterday.totalUsers),
+          sessions: daily.today.sessions,
+          sessionsHint: `Yesterday: ${count(daily.yesterday.sessions)}`,
+          views: daily.today.screenPageViews,
+          viewsHint: `Yesterday: ${count(daily.yesterday.screenPageViews)}`,
+          engagement: daily.today.engagementRate ?? null,
+          avgSession: daily.today.averageSessionDuration ?? null,
+        }
+      : activeWindow === 'yesterday' && daily?.ok
+        ? {
+            users: daily.yesterday.totalUsers,
+            usersHint: undefined,
+            sessions: daily.yesterday.sessions,
+            sessionsHint: undefined,
+            views: daily.yesterday.screenPageViews,
+            viewsHint: undefined,
+            engagement: daily.yesterday.engagementRate ?? null,
+            avgSession: daily.yesterday.averageSessionDuration ?? null,
+          }
+        : {
+            users: totals?.ok ? totals.totalUsers : null,
+            usersHint: 'Last 28 days',
+            sessions: totals?.ok ? totals.sessions : null,
+            sessionsHint: undefined,
+            views: totals?.ok ? totals.screenPageViews : null,
+            viewsHint: undefined,
+            engagement: totals?.ok ? totals.engagementRate : null,
+            avgSession: totals?.ok ? totals.averageSessionDuration : null,
+          };
 
   const pagesForWindow = topPages?.ok
     ? activeWindow === 'yesterday'
@@ -281,43 +320,8 @@ export function Ga4Panel({ payload }: { payload: Ga4Payload }) {
 
   return (
     <>
-      {daily?.ok ? (
-        <div className="stat-row">
-          <Stat
-            label="Visitors today"
-            value={count(daily.today.totalUsers)}
-            hint={deltaHint(daily.today.totalUsers, daily.yesterday.totalUsers)}
-          />
-          <Stat
-            label="Visitors yesterday"
-            value={count(daily.yesterday.totalUsers)}
-            hint={`${count(daily.yesterday.screenPageViews)} views`}
-          />
-          <Stat label="Views today" value={count(daily.today.screenPageViews)} />
-          <Stat label="Sessions today" value={count(daily.today.sessions)} />
-        </div>
-      ) : null}
-
-      {daily && !daily.ok ? sectionFailure('Today vs. yesterday', daily.error) : null}
-
-      <div className="stat-row">
-        <Stat label="28d sessions" value={totals?.ok ? count(totals.sessions) : '—'} />
-        <Stat label="28d users" value={totals?.ok ? count(totals.totalUsers) : '—'} />
-        <Stat label="28d views" value={totals?.ok ? count(totals.screenPageViews) : '—'} />
-        <Stat
-          label="Engagement"
-          value={totals?.ok ? percentFromRatio(totals.engagementRate) : '—'}
-        />
-        <Stat
-          label="Avg. session"
-          value={totals?.ok ? duration(totals.averageSessionDuration) : '—'}
-        />
-      </div>
-
-      {totals && !totals.ok ? sectionFailure('Totals', totals.error) : null}
-
-      {hasWindowedTables ? (
-        <div className="query-toggle" role="tablist" aria-label="Site traffic breakdown range">
+      {hasWindowToggle ? (
+        <div className="query-toggle" role="tablist" aria-label="Site traffic range">
           {(
             [
               { key: 'today', label: 'Today' },
@@ -339,6 +343,27 @@ export function Ga4Panel({ payload }: { payload: Ga4Payload }) {
           ))}
         </div>
       ) : null}
+
+      <div className="stat-row">
+        <Stat label="Visitors" value={count(activeStats.users)} hint={activeStats.usersHint} />
+        <Stat
+          label="Sessions"
+          value={count(activeStats.sessions)}
+          hint={activeStats.sessionsHint}
+        />
+        <Stat label="Views" value={count(activeStats.views)} hint={activeStats.viewsHint} />
+        <Stat
+          label="Engagement"
+          value={activeStats.engagement !== null ? percentFromRatio(activeStats.engagement) : '—'}
+        />
+        <Stat
+          label="Avg. session"
+          value={activeStats.avgSession !== null ? duration(activeStats.avgSession) : '—'}
+        />
+      </div>
+
+      {daily && !daily.ok ? sectionFailure('Today vs. yesterday', daily.error) : null}
+      {totals && !totals.ok ? sectionFailure('Totals', totals.error) : null}
 
       {topPages?.ok ? (
         <DataTable

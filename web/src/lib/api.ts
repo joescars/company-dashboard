@@ -193,6 +193,8 @@ export interface Ga4DailyBucket {
   totalUsers: number | null;
   sessions: number | null;
   screenPageViews: number | null;
+  engagementRate?: number | null;
+  averageSessionDuration?: number | null;
 }
 
 export interface Ga4Payload {

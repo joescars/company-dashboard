@@ -124,8 +124,14 @@ const PAGES_BODY = {
 
 const DAILY_BODY = {
   rows: [
-    { dimensionValues: [{ value: 'today' }], metricValues: [{ value: '140' }, { value: '185' }, { value: '420' }] },
-    { dimensionValues: [{ value: 'yesterday' }], metricValues: [{ value: '210' }, { value: '260' }, { value: '610' }] },
+    {
+      dimensionValues: [{ value: 'today' }],
+      metricValues: [{ value: '140' }, { value: '185' }, { value: '420' }, { value: '0.45' }, { value: '82.5' }],
+    },
+    {
+      dimensionValues: [{ value: 'yesterday' }],
+      metricValues: [{ value: '210' }, { value: '260' }, { value: '610' }, { value: '0.52' }, { value: '94.0' }],
+    },
   ],
 };
 
@@ -185,8 +191,20 @@ test('fetches totals and top pages and converts every metric to a number', async
 
     const daily = result.sections.daily;
     assert.equal(daily.ok, true);
-    assert.deepEqual(daily.today, { totalUsers: 140, sessions: 185, screenPageViews: 420 });
-    assert.deepEqual(daily.yesterday, { totalUsers: 210, sessions: 260, screenPageViews: 610 });
+    assert.deepEqual(daily.today, {
+      totalUsers: 140,
+      sessions: 185,
+      screenPageViews: 420,
+      engagementRate: 0.45,
+      averageSessionDuration: 82.5,
+    });
+    assert.deepEqual(daily.yesterday, {
+      totalUsers: 210,
+      sessions: 260,
+      screenPageViews: 610,
+      engagementRate: 0.52,
+      averageSessionDuration: 94,
+    });
 
     // All report calls hit the property-scoped runReport endpoint with a
     // bearer token from the shared helper (totals, daily, plus today/yesterday/28d

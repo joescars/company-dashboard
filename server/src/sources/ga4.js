@@ -49,7 +49,13 @@ export const TOTAL_METRICS = [
 ];
 
 /** Metrics requested for the Today vs. Yesterday report, in order. */
-export const DAILY_METRICS = ['totalUsers', 'sessions', 'screenPageViews'];
+export const DAILY_METRICS = [
+  'totalUsers',
+  'sessions',
+  'screenPageViews',
+  'engagementRate',
+  'averageSessionDuration',
+];
 
 /** Metrics/dimensions requested for the top-pages report. */
 export const TOP_PAGE_DIMENSIONS = ['pagePath'];
@@ -169,9 +175,17 @@ export function shapeDaily(data) {
       totalUsers: metricAt(row, 0) ?? 0,
       sessions: metricAt(row, 1) ?? 0,
       screenPageViews: metricAt(row, 2) ?? 0,
+      engagementRate: metricAt(row, 3),
+      averageSessionDuration: metricAt(row, 4),
     });
   }
-  const zero = () => ({ totalUsers: 0, sessions: 0, screenPageViews: 0 });
+  const zero = () => ({
+    totalUsers: 0,
+    sessions: 0,
+    screenPageViews: 0,
+    engagementRate: null,
+    averageSessionDuration: null,
+  });
   return {
     today: byRange.get('today') ?? zero(),
     yesterday: byRange.get('yesterday') ?? zero(),
