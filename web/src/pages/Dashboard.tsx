@@ -201,9 +201,18 @@ export function Dashboard({ config, csrfToken }: { config: PublicConfig; csrfTok
         <section className="summary-strip" aria-label="Headline numbers">
           {summary.map((item) => (
             <div className="summary-strip__item" key={item.label}>
-              <span className="summary-strip__label">{item.label}</span>
-              <span className="summary-strip__value">{item.value}</span>
-              <span className="summary-strip__hint">{item.hint}</span>
+              {item.progress ? (
+                <ProgressRing
+                  ratio={item.progress.ratio}
+                  label={`${item.label}: ${item.progress.text}`}
+                  text={item.progress.text}
+                />
+              ) : null}
+              <div className="summary-strip__body">
+                <span className="summary-strip__label">{item.label}</span>
+                <span className="summary-strip__value">{item.value}</span>
+                <span className="summary-strip__hint">{item.hint}</span>
+              </div>
             </div>
           ))}
         </section>
@@ -252,7 +261,56 @@ export function Dashboard({ config, csrfToken }: { config: PublicConfig; csrfTok
 
 /* ------------------------------ headline ------------------------------ */
 
-type SummaryItem = { label: string; value: string; hint: string };
+type SummaryItem = {
+  label: string;
+  value: string;
+  hint: string;
+  progress?: { ratio: number; text: string };
+};
+
+function progressOf(current: number | null | undefined, previous: number | null | undefined) {
+  const cur = num(current);
+  const prev = num(previous);
+  if (cur === null || prev === null || prev <= 0) return undefined;
+  const ratio = Math.max(0, cur / prev);
+  const pct = Math.round(ratio * 100);
+  return { ratio, text: `${pct}%` };
+}
+
+function ProgressRing({ ratio, text, label }: { ratio: number; text: string; label: string }) {
+  const radius = 26;
+  const circumference = 2 * Math.PI * radius;
+  const clamped = Math.min(1, Math.max(0, ratio));
+  const offset = circumference * (1 - clamped);
+  const beat = ratio >= 1;
+
+  return (
+    <div
+      className="progress-ring"
+      data-beat={beat ? 'true' : undefined}
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(ratio * 100)}
+    >
+      <svg className="progress-ring__svg" viewBox="0 0 64 64" width={64} height={64} aria-hidden="true">
+        <circle className="progress-ring__track" cx={32} cy={32} r={radius} />
+        {clamped > 0 ? (
+          <circle
+            className="progress-ring__fill"
+            cx={32}
+            cy={32}
+            r={radius}
+            strokeDasharray={circumference}
+            strokeDashoffset={offset}
+          />
+        ) : null}
+      </svg>
+      <span className="progress-ring__text">{text}</span>
+    </div>
+  );
+}
 
 /**
  * The strip above the tiles. Each entry comes from the payload that is already
@@ -269,6 +327,10 @@ function buildSummary(states: Record<string, SourceState>): SummaryItem[] {
       label: 'Visitors today',
       value: count(ga4.sections.daily.today.totalUsers),
       hint: `Yesterday: ${count(ga4.sections.daily.yesterday.totalUsers)}`,
+      progress: progressOf(
+        ga4.sections.daily.today.totalUsers,
+        ga4.sections.daily.yesterday.totalUsers,
+      ),
     });
   } else if (ga4?.sections?.totals?.ok) {
     items.push({
@@ -292,6 +354,7 @@ function buildSummary(states: Record<string, SourceState>): SummaryItem[] {
       label: 'Search clicks today',
       value: todayClicks,
       hint: `Yesterday: ${yesterdayClicks}`,
+      progress: progressOf(gsc.daily.today?.clicks, gsc.daily.yesterday?.clicks),
     });
   } else if (gsc?.daily?.latest) {
     items.push({
@@ -300,6 +363,7 @@ function buildSummary(states: Record<string, SourceState>): SummaryItem[] {
       hint: gsc.daily.previous
         ? `Prior day: ${count(gsc.daily.previous.clicks)}`
         : 'Latest available (GSC lag)',
+      progress: progressOf(gsc.daily.latest.clicks, gsc.daily.previous?.clicks),
     });
   } else if (gsc?.totals) {
     items.push({
@@ -318,6 +382,10 @@ function buildSummary(states: Record<string, SourceState>): SummaryItem[] {
       label: 'Ad revenue today',
       value: adsDaily.today ? money(adsDaily.today.estimatedEarnings, currency) : money(0, currency),
       hint: `Yesterday: ${adsDaily.yesterday ? money(adsDaily.yesterday.estimatedEarnings, currency) : money(0, currency)}`,
+      progress: progressOf(
+        adsDaily.today?.estimatedEarnings ?? 0,
+        adsDaily.yesterday?.estimatedEarnings,
+      ),
     });
   } else if (adsSummary?.ok && adsSummary.estimatedEarnings !== undefined) {
     items.push({

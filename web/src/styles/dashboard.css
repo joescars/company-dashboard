@@ -404,7 +404,7 @@
 
 .summary-strip {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: 1px;
   background: var(--md-outline-variant);
   border: 1px solid var(--md-outline-variant);
@@ -414,11 +414,64 @@
 
 .summary-strip__item {
   display: flex;
-  flex-direction: column;
-  gap: 0.125rem;
-  padding: 0.875rem 1rem;
+  flex-direction: row;
+  align-items: center;
+  gap: 1rem;
+  padding: 1rem 1.25rem;
   background: var(--md-surface-container);
   min-width: 0;
+}
+
+.summary-strip__body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+}
+
+.progress-ring {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.progress-ring__svg {
+  display: block;
+  transform: rotate(-90deg);
+}
+
+.progress-ring__track {
+  fill: none;
+  stroke: var(--md-surface-container-highest);
+  stroke-width: 6;
+}
+
+.progress-ring__fill {
+  fill: none;
+  stroke: var(--md-primary);
+  stroke-width: 6;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 450ms ease, stroke 200ms ease;
+}
+
+.progress-ring__text {
+  position: absolute;
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-primary);
+}
+
+.progress-ring[data-beat='true'] .progress-ring__fill {
+  stroke: var(--md-success);
+}
+
+.progress-ring[data-beat='true'] .progress-ring__text {
+  color: var(--md-success);
 }
 
 .summary-strip__label {
