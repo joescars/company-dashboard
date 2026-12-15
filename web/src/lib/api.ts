@@ -183,6 +183,7 @@ export interface SearchConsolePayload {
     rows: SearchConsoleDailyRow[];
   };
   queries?: { keys: string[]; clicks: number; impressions: number; ctr: number; position: number }[];
+  todayQueries?: { keys: string[]; clicks: number; impressions: number; ctr: number; position: number }[];
   yesterdayQueries?: { keys: string[]; clicks: number; impressions: number; ctr: number; position: number }[];
   pages?: { keys: string[]; clicks: number; impressions: number; ctr: number; position: number }[];
   error?: string;

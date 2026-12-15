@@ -1,3 +1,5 @@
+import { useState } from 'react';
+
 import type {
   AdSensePayload,
   AzurePayload,
@@ -139,14 +141,26 @@ export function OpenRouterPanel({ payload }: { payload: OpenRouterPayload }) {
 
 /* --------------------------- Search Console --------------------------- */
 
+type QueryWindow = 'today' | 'yesterday' | '28d';
+
 export function SearchConsolePanel({ payload }: { payload: SearchConsolePayload }) {
+  const [queryWindow, setQueryWindow] = useState<QueryWindow>('yesterday');
+
   if (payload.ok === false) {
     return <SectionError>Search Console: {payload.error ?? 'request failed'}</SectionError>;
   }
 
   const totals = payload.totals;
   const daily = payload.daily;
-  const queryRows = payload.yesterdayQueries ?? payload.queries ?? [];
+  const hasDailyQueries = Boolean(payload.todayQueries || payload.yesterdayQueries);
+  const activeWindow: QueryWindow = hasDailyQueries ? queryWindow : '28d';
+  const queryRows =
+    activeWindow === 'today'
+      ? (payload.todayQueries ?? [])
+      : activeWindow === 'yesterday'
+        ? (payload.yesterdayQueries ?? [])
+        : (payload.queries ?? []);
+
   const rows = queryRows.slice(0, 8).map((row) => ({
     query: row.keys?.[0] ?? '—',
     clicks: count(row.clicks),
@@ -154,6 +168,9 @@ export function SearchConsolePanel({ payload }: { payload: SearchConsolePayload 
     ctr: percentFromRatio(row.ctr, 1),
     position: position(row.position),
   }));
+
+  const windowLabel =
+    activeWindow === 'today' ? 'today' : activeWindow === 'yesterday' ? 'yesterday' : '28d';
 
   return (
     <>
@@ -189,15 +206,39 @@ export function SearchConsolePanel({ payload }: { payload: SearchConsolePayload 
         <Stat label="Avg. position" value={position(totals?.position)} />
       </div>
 
+      {hasDailyQueries ? (
+        <div className="query-toggle" role="tablist" aria-label="Top queries range">
+          {(
+            [
+              { key: 'today', label: 'Today' },
+              { key: 'yesterday', label: 'Yesterday' },
+              { key: '28d', label: '28d' },
+            ] as const
+          ).map((option) => (
+            <button
+              key={option.key}
+              type="button"
+              role="tab"
+              aria-selected={activeWindow === option.key}
+              className="query-toggle__btn"
+              data-active={activeWindow === option.key ? 'true' : undefined}
+              onClick={() => setQueryWindow(option.key)}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+
       <DataTable
         columns={[
-          { key: 'query', label: payload.yesterdayQueries ? 'Top query (yesterday)' : 'Top query' },
+          { key: 'query', label: `Top query (${windowLabel})` },
           { key: 'clicks', label: 'Clicks', align: 'end' },
           { key: 'impressions', label: 'Impr.', align: 'end' },
           { key: 'position', label: 'Pos.', align: 'end' },
         ]}
         rows={rows}
-        emptyLabel="No search queries reported for yesterday."
+        emptyLabel={`No search queries reported for ${windowLabel}.`}
       />
     </>
   );

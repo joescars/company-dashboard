@@ -474,6 +474,34 @@
   color: var(--md-success);
 }
 
+.query-toggle {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 0.25rem;
+  padding: 0.2rem;
+  border-radius: var(--radius-full);
+  background: var(--md-surface-container-high);
+}
+
+.query-toggle__btn {
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 500;
+  border: none;
+  border-radius: var(--radius-full);
+  padding: 0.25rem 0.75rem;
+  background: transparent;
+  color: var(--md-on-surface-variant);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.query-toggle__btn[data-active='true'] {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+  font-weight: 600;
+}
+
 .summary-strip__label {
   font-size: 0.6875rem;
   text-transform: uppercase;
