@@ -146,7 +146,8 @@ export function SearchConsolePanel({ payload }: { payload: SearchConsolePayload 
 
   const totals = payload.totals;
   const daily = payload.daily;
-  const rows = (payload.queries ?? []).slice(0, 8).map((row) => ({
+  const queryRows = payload.yesterdayQueries ?? payload.queries ?? [];
+  const rows = queryRows.slice(0, 8).map((row) => ({
     query: row.keys?.[0] ?? '—',
     clicks: count(row.clicks),
     impressions: count(row.impressions),
@@ -190,13 +191,13 @@ export function SearchConsolePanel({ payload }: { payload: SearchConsolePayload 
 
       <DataTable
         columns={[
-          { key: 'query', label: 'Top query' },
+          { key: 'query', label: payload.yesterdayQueries ? 'Top query (yesterday)' : 'Top query' },
           { key: 'clicks', label: 'Clicks', align: 'end' },
           { key: 'impressions', label: 'Impr.', align: 'end' },
           { key: 'position', label: 'Pos.', align: 'end' },
         ]}
         rows={rows}
-        emptyLabel="No search queries reported for this period."
+        emptyLabel="No search queries reported for yesterday."
       />
     </>
   );

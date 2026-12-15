@@ -234,14 +234,28 @@ export async function fetchSearchConsole(siteUrl, { fetchImpl = fetch, days, now
       },
       fetchImpl,
     );
+    const daily = shapeDaily(byDate.rows, stamp);
+    const byYesterdayQuery = await postJson(
+      `${API_BASE}/sites/${encodeSite(siteUrl)}/searchAnalytics/query`,
+      token,
+      {
+        startDate: daily.yesterdayDate,
+        endDate: daily.yesterdayDate,
+        dimensions: QUERY_DIMENSIONS,
+        dataState: 'all',
+        rowLimit: 10,
+      },
+      fetchImpl,
+    );
 
     return {
       ok: true,
       data: {
         queries: mapRows(byQuery.rows),
+        yesterdayQueries: mapRows(byYesterdayQuery.rows),
         pages: mapRows(byPage.rows),
         totals: sumTotals(byQuery.rows),
-        daily: shapeDaily(byDate.rows, stamp),
+        daily,
         period,
       },
       error: null,
