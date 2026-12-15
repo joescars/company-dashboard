@@ -250,7 +250,7 @@ export function Ga4Panel({ payload }: { payload: Ga4Payload }) {
       {topPages?.ok ? (
         <DataTable
           columns={[
-            { key: 'page', label: 'Top page' },
+            { key: 'page', label: 'Top page (today)' },
             { key: 'views', label: 'Views', align: 'end' },
             { key: 'sessions', label: 'Sessions', align: 'end' },
           ]}
@@ -268,7 +268,7 @@ export function Ga4Panel({ payload }: { payload: Ga4Payload }) {
       {topReferrers?.ok ? (
         <DataTable
           columns={[
-            { key: 'source', label: 'Top referrer' },
+            { key: 'source', label: 'Top referrer (today)' },
             { key: 'sessions', label: 'Sessions', align: 'end' },
             { key: 'users', label: 'Users', align: 'end' },
           ]}

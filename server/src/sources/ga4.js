@@ -27,6 +27,9 @@ const API_BASE = 'https://analyticsdata.googleapis.com/v1beta';
 /** GA4 accepts these relative date literals in a `dateRanges` entry. */
 export const DATE_RANGE = { startDate: '28daysAgo', endDate: 'today' };
 
+/** Today-only range (property timezone) for top pages and top referrers. */
+export const TODAY_DATE_RANGE = { startDate: 'today', endDate: 'today' };
+
 /** Named date ranges for the Today vs. Yesterday comparison (property timezone). */
 export const DAILY_DATE_RANGES = [
   { name: 'today', startDate: 'today', endDate: 'today' },
@@ -288,7 +291,7 @@ export async function fetchGa4(config, { fetchImpl, now = () => new Date(), ...r
     'topPages',
     propertyId,
     {
-      dateRanges: [DATE_RANGE],
+      dateRanges: [TODAY_DATE_RANGE],
       dimensions: TOP_PAGE_DIMENSIONS.map((name) => ({ name })),
       metrics: TOP_PAGE_METRICS.map((name) => ({ name })),
       limit: TOP_PAGE_LIMIT,
@@ -307,7 +310,7 @@ export async function fetchGa4(config, { fetchImpl, now = () => new Date(), ...r
     'topReferrers',
     propertyId,
     {
-      dateRanges: [DATE_RANGE],
+      dateRanges: [TODAY_DATE_RANGE],
       dimensions: TOP_REFERRER_DIMENSIONS.map((name) => ({ name })),
       metrics: TOP_REFERRER_METRICS.map((name) => ({ name })),
       limit: TOP_REFERRER_LIMIT,
