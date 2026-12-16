@@ -469,3 +469,46 @@ test('fetchAdSense exposes today and yesterday rows from the daily report', asyn
   assert.equal(result.sections.daily.today.estimatedEarnings, 4.2);
   assert.equal(result.sections.daily.yesterday.estimatedEarnings, 12.5);
 });
+
+test('fetchAdSense uses the configured timeZone so evening EST does not roll over to UTC tomorrow', async () => {
+  const report = {
+    headers: [
+      { name: 'DATE', type: 'DIMENSION' },
+      { name: 'ESTIMATED_EARNINGS', type: 'METRIC_CURRENCY', currencyCode: 'USD' },
+      { name: 'PAGE_VIEWS', type: 'METRIC_TALLY' },
+      { name: 'IMPRESSIONS', type: 'METRIC_TALLY' },
+      { name: 'CLICKS', type: 'METRIC_TALLY' },
+      { name: 'PAGE_VIEWS_RPM', type: 'METRIC_CURRENCY', currencyCode: 'USD' },
+    ],
+    rows: [
+      { cells: [{ value: '2026-12-14' }, { value: '8.27' }, { value: '900' }, { value: '2500' }, { value: '15' }, { value: '9.19' }] },
+      { cells: [{ value: '2026-12-15' }, { value: '10.08' }, { value: '1100' }, { value: '3100' }, { value: '22' }, { value: '9.16' }] },
+    ],
+  };
+
+  let requestedUrl = '';
+  const result = await fetchAdSense(
+    { accountId: ACCOUNT_ID, timeZone: 'America/New_York' },
+    {
+      // 7:14 PM EST on Dec 15 = 00:14 UTC on Dec 16.
+      now: () => new Date('2026-12-16T00:14:00Z'),
+      tokenFn: async () => 'stub-token',
+      fetchImpl: async (url) => {
+        requestedUrl = String(url);
+        return {
+          ok: true,
+          status: 200,
+          json: async () => report,
+        };
+      },
+    },
+  );
+
+  assert.equal(result.ok, true);
+  assert.match(requestedUrl, /reportingTimeZone=ACCOUNT_TIME_ZONE/);
+  assert.equal(result.period.endDate, '2026-12-15');
+  assert.equal(result.sections.daily.todayDate, '2026-12-15');
+  assert.equal(result.sections.daily.yesterdayDate, '2026-12-14');
+  assert.equal(result.sections.daily.today.estimatedEarnings, 10.08);
+  assert.equal(result.sections.daily.yesterday.estimatedEarnings, 8.27);
+});

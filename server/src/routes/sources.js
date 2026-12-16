@@ -51,9 +51,10 @@ const SOURCES = {
     isEnabled: (config) => Boolean(config?.sources?.searchConsole?.enabled),
     buildFetcherConfig: (config) => ({
       siteUrl: config?.sources?.searchConsole?.config?.siteUrl ?? null,
+      timeZone: config?.timeZone ?? undefined,
     }),
     fetch: (fetcherConfig, { fetchImpl } = {}) =>
-      fetchSearchConsole(fetcherConfig.siteUrl, { fetchImpl }),
+      fetchSearchConsole(fetcherConfig.siteUrl, { fetchImpl, timeZone: fetcherConfig.timeZone }),
     payloadOf: (result) => result.data ?? result,
   },
   ga4: {

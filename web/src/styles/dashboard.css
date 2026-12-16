@@ -378,25 +378,138 @@
 
 /* ------------------------------ app header ----------------------------- */
 
-/* The identity pill and sign-out button squeezed the header past the viewport
- * on phones; wrap instead of scrolling the whole page sideways. */
 .app-header {
-  row-gap: 0.5rem;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 1rem;
+  padding: 0.75rem 1.5rem;
+  background: var(--md-surface);
+  border-bottom: 1px solid var(--md-outline-variant);
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  min-width: 0;
 }
 
-.app-header nav {
-  flex-wrap: wrap;
+.app-header__brand {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  flex-shrink: 1;
 }
 
-@media (max-width: 560px) {
-  .app-header {
-    padding: 0.625rem 1rem !important;
-  }
+.app-header__logo {
+  flex-shrink: 0;
+  border-radius: var(--radius-xs);
+}
 
-  /* The name is redundant on a phone — the avatar-free name is the only thing
-   * pushing the row wider than the screen. */
+.app-header__name {
+  font-size: 1.125rem;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app-header__nav {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-left: 0.5rem;
+  flex-shrink: 0;
+}
+
+.app-header__nav-link {
+  font: inherit;
+  font-weight: 500;
+  border: none;
+  background: transparent;
+  color: var(--md-on-surface-variant);
+  border-radius: var(--radius-full);
+  padding: 0.375rem 0.875rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.app-header__nav-link[data-active='true'] {
+  font-weight: 600;
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+.app-header__actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
+.app-header__theme {
+  font: inherit;
+  border: none;
+  background: transparent;
+  color: var(--md-on-surface-variant);
+  border-radius: var(--radius-full);
+  padding: 0.5rem;
+  cursor: pointer;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.app-header__user {
+  font-size: 0.875rem;
+  color: var(--md-on-surface-variant);
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-header__signout {
+  padding: 0.375rem 1rem;
+  white-space: nowrap;
+}
+
+@media (max-width: 768px) {
   .app-header__user {
     display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .app-header {
+    gap: 0.375rem;
+    padding: 0.5rem 0.75rem;
+  }
+
+  .app-header__name {
+    font-size: 0.875rem;
+  }
+
+  .app-header__nav {
+    margin-left: 0;
+    gap: 0.125rem;
+  }
+
+  .app-header__nav-link {
+    font-size: 0.75rem;
+    padding: 0.3125rem 0.5rem;
+  }
+
+  .app-header__actions {
+    gap: 0.25rem;
+  }
+
+  .app-header__theme {
+    padding: 0.375rem;
+  }
+
+  .app-header__signout {
+    font-size: 0.75rem;
+    padding: 0.3125rem 0.625rem;
   }
 }
 

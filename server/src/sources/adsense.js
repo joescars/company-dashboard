@@ -1,4 +1,5 @@
 import { getAccessToken, getOAuthAccessToken } from '../lib/google.js';
+import { resolveTimeZone, shiftIsoDate, trailingPeriod } from '../lib/time.js';
 
 /**
  * Google AdSense source: 30-day estimated earnings, page views and audience.
@@ -50,21 +51,13 @@ const MICROS_PER_UNIT = 1e6;
  * available for the full reporting window, so we include `days` calendar days
  * ending today (inclusive of both ends), matching the LAST_30_DAYS default.
  */
-export function periodFor(days = DEFAULT_LOOKBACK_DAYS, now = new Date()) {
-  const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const start = new Date(end);
-  start.setUTCDate(start.getUTCDate() - (days - 1));
-
-  return { startDate: isoDate(start), endDate: isoDate(end) };
+export function periodFor(days = DEFAULT_LOOKBACK_DAYS, now = new Date(), timeZone = 'UTC') {
+  return trailingPeriod(days, now, timeZone);
 }
 
 /** Alias matching the task's required export name; mirrors `periodFor`. */
-export function paymentDateFor(days = DEFAULT_LOOKBACK_DAYS, now = new Date()) {
-  return periodFor(days, now);
-}
-
-function isoDate(date) {
-  return date.toISOString().slice(0, 10);
+export function paymentDateFor(days = DEFAULT_LOOKBACK_DAYS, now = new Date(), timeZone = 'UTC') {
+  return periodFor(days, now, timeZone);
 }
 
 /**
@@ -223,6 +216,7 @@ function buildReportUrl(accountId, period) {
   params.append('endDate.year', String(end.year));
   params.append('endDate.month', String(end.month));
   params.append('endDate.day', String(end.day));
+  params.append('reportingTimeZone', 'ACCOUNT_TIME_ZONE');
 
   return `${API_BASE}/accounts/${encodeURIComponent(accountId)}/reports:generate?${params.toString()}`;
 }
@@ -286,7 +280,8 @@ export async function fetchAdSense(
   const doFetch = fetchImpl ?? globalThis.fetch;
   const accountId = normalizeAccountId(config.accountId);
   const stamp = now() ?? new Date();
-  const period = periodFor(days, stamp);
+  const timeZone = config.timeZone ?? resolveTimeZone();
+  const period = periodFor(days, stamp, timeZone);
 
   const getToken =
     tokenFn ??
@@ -326,9 +321,7 @@ export async function fetchAdSense(
 
   const shaped = shapeReport(reportResult.report, { days });
   const todayDate = period.endDate;
-  const yesterdayUtc = new Date(`${todayDate}T00:00:00Z`);
-  yesterdayUtc.setUTCDate(yesterdayUtc.getUTCDate() - 1);
-  const yesterdayDate = isoDate(yesterdayUtc);
+  const yesterdayDate = shiftIsoDate(todayDate, -1);
 
   const today = shaped.daily.find((row) => row.date === todayDate) ?? null;
   const yesterday = shaped.daily.find((row) => row.date === yesterdayDate) ?? null;
@@ -363,6 +356,8 @@ export function adsenseConfigFromApp(appConfig, env = process.env) {
     accountId:
       env.ADSENSE_ACCOUNT_ID ?? appConfig?.sources?.adsense?.config?.accountId ?? null,
   };
+  const timeZone = appConfig?.timeZone ?? (env.TIMEZONE || env.TZ ? resolveTimeZone(env) : null);
+  if (timeZone) config.timeZone = timeZone;
   if (env.ADSENSE_REFRESH_TOKEN) {
     config.refreshToken = env.ADSENSE_REFRESH_TOKEN;
     config.clientId = env.ADSENSE_CLIENT_ID ?? env.GOOGLE_CLIENT_ID ?? null;

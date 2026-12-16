@@ -68,6 +68,11 @@ export const ENV_GROUPS = [
         description: 'Set to false only when testing over plain HTTP on localhost; otherwise cookies require HTTPS.',
         live: false,
       },
+      {
+        name: 'TIMEZONE',
+        description: 'IANA time zone for "today" and "yesterday" reporting windows, e.g. America/New_York (defaults to TZ or UTC).',
+        live: false,
+      },
     ],
   },
   {

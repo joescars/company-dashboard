@@ -10,6 +10,8 @@
  * nothing set still boots with generic defaults.
  */
 
+import { resolveTimeZone } from './time.js';
+
 /** Source keys used throughout the app. */
 export const SOURCES = ['azure', 'openrouter', 'searchConsole', 'ga4', 'adsense', 'simpleAnalytics'];
 
@@ -126,6 +128,8 @@ export function loadConfig() {
     COMPANY_SITE_URL: envStr('COMPANY_SITE_URL'),
     COMPANY_LOGO_URL: envStr('COMPANY_LOGO_URL'),
     COMPANY_THEME_ACCENT: envStr('COMPANY_THEME_ACCENT'),
+    TIMEZONE: envStr('TIMEZONE'),
+    TZ: envStr('TZ'),
     SOURCES_ENABLED: envList('SOURCES_ENABLED'),
     AZURE_SUBSCRIPTION_ID: envStr('AZURE_SUBSCRIPTION_ID'),
     AZURE_RESOURCE_IDS: envStr('AZURE_RESOURCE_IDS'),
@@ -152,6 +156,7 @@ export function loadConfig() {
     companyName: env.COMPANY_NAME ?? 'Company Dashboard',
     siteUrl: env.COMPANY_SITE_URL ?? null,
     logoUrl: env.COMPANY_LOGO_URL ?? null,
+    timeZone: resolveTimeZone(env),
     theme: {
       accent: env.COMPANY_THEME_ACCENT ?? '#0b57d0',
     },

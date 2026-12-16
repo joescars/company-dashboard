@@ -31,6 +31,8 @@
  * unrecognized body returns `{ ok: false, error }` rather than throwing.
  */
 
+import { resolveTimeZone, trailingPeriod } from '../lib/time.js';
+
 export const SOURCE_KEY = 'simpleAnalytics';
 
 const API_BASE = 'https://simpleanalytics.com';
@@ -56,15 +58,8 @@ function round(value) {
  * The trailing window to query. Simple Analytics takes plain ISO dates; the
  * window ends today and starts `days - 1` days back (both ends inclusive).
  */
-export function periodFor(days = DEFAULT_LOOKBACK_DAYS, now = new Date()) {
-  const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const start = new Date(end);
-  start.setUTCDate(start.getUTCDate() - (days - 1));
-  return { startDate: isoDate(start), endDate: isoDate(end) };
-}
-
-function isoDate(date) {
-  return date.toISOString().slice(0, 10);
+export function periodFor(days = DEFAULT_LOOKBACK_DAYS, now = new Date(), timeZone = 'UTC') {
+  return trailingPeriod(days, now, timeZone);
 }
 
 /** The site is a bare hostname in the path; strip any scheme/path/query. */
@@ -213,7 +208,8 @@ export async function fetchSimpleAnalytics(
 
   const doFetch = fetchImpl ?? globalThis.fetch;
   const stamp = now() ?? new Date();
-  const period = periodFor(days, stamp);
+  const timeZone = config?.timeZone ?? resolveTimeZone();
+  const period = periodFor(days, stamp, timeZone);
   const url = buildStatsUrl(site, period);
 
   const headers = { accept: 'application/json' };
@@ -265,8 +261,11 @@ export async function fetchSimpleAnalytics(
  * fallback for callers that pass one in explicitly.
  */
 export function simpleAnalyticsConfigFromApp(appConfig, env = process.env) {
-  return {
+  const config = {
     site: env.SIMPLE_ANALYTICS_SITE ?? appConfig?.sources?.simpleAnalytics?.config?.site ?? null,
     apiKey: env.SIMPLE_ANALYTICS_API_KEY ?? null,
   };
+  const timeZone = appConfig?.timeZone ?? (env.TIMEZONE || env.TZ ? resolveTimeZone(env) : null);
+  if (timeZone) config.timeZone = timeZone;
+  return config;
 }

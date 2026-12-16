@@ -1,4 +1,5 @@
 import { getAccessToken } from '../lib/google.js';
+import { localIsoDate, resolveTimeZone, shiftIsoDate, trailingPeriod } from '../lib/time.js';
 
 /**
  * Google Search Console source.
@@ -31,16 +32,8 @@ const METRICS = ['clicks', 'impressions', 'ctr', 'position'];
  * The trailing window to query. Search Console data lags a few days, so the
  * window ends today and starts `days - 1` days back (inclusive of both ends).
  */
-export function periodFor(days = DEFAULT_LOOKBACK_DAYS, now = new Date()) {
-  const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const start = new Date(end);
-  start.setUTCDate(start.getUTCDate() - (days - 1));
-
-  return { startDate: isoDate(start), endDate: isoDate(end) };
-}
-
-function isoDate(date) {
-  return date.toISOString().slice(0, 10);
+export function periodFor(days = DEFAULT_LOOKBACK_DAYS, now = new Date(), timeZone = 'UTC') {
+  return trailingPeriod(days, now, timeZone);
 }
 
 /** Search Console site identifiers are URLs; only path/query need escaping. */
@@ -139,13 +132,9 @@ export function sumTotals(rows) {
  * latest available days (Search Console data often lags 24–48h even with
  * `dataState: 'all'`, so `today` or `yesterday` may legitimately be null).
  */
-export function shapeDaily(rows, now = new Date()) {
-  const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const yesterdayUtc = new Date(todayUtc);
-  yesterdayUtc.setUTCDate(yesterdayUtc.getUTCDate() - 1);
-
-  const todayDate = isoDate(todayUtc);
-  const yesterdayDate = isoDate(yesterdayUtc);
+export function shapeDaily(rows, now = new Date(), timeZone = 'UTC') {
+  const todayDate = localIsoDate(now, timeZone);
+  const yesterdayDate = shiftIsoDate(todayDate, -1);
 
   const normalized = (rows || [])
     .map((row) => ({
@@ -180,14 +169,18 @@ export function shapeDaily(rows, now = new Date()) {
  *
  * @returns {Promise<{ok: boolean, data: object|null, error: string|null}>}
  */
-export async function fetchSearchConsole(siteUrl, { fetchImpl = fetch, days, now } = {}) {
+export async function fetchSearchConsole(
+  siteUrl,
+  { fetchImpl = fetch, days, now, timeZone } = {},
+) {
   if (!siteUrl) {
     return { ok: false, data: null, error: 'Search Console site URL is not configured.' };
   }
 
   const stamp = now ?? new Date();
-  const period = periodFor(days, stamp);
-  const dailyPeriod = periodFor(DAILY_LOOKBACK_DAYS, stamp);
+  const tz = timeZone ?? resolveTimeZone();
+  const period = periodFor(days, stamp, tz);
+  const dailyPeriod = periodFor(DAILY_LOOKBACK_DAYS, stamp, tz);
 
   try {
     const token = await getAccessToken(SCOPE, { fetchImpl });
@@ -234,7 +227,7 @@ export async function fetchSearchConsole(siteUrl, { fetchImpl = fetch, days, now
       },
       fetchImpl,
     );
-    const daily = shapeDaily(byDate.rows, stamp);
+    const daily = shapeDaily(byDate.rows, stamp, tz);
     const byYesterdayQuery = await postJson(
       `${API_BASE}/sites/${encodeSite(siteUrl)}/searchAnalytics/query`,
       token,
