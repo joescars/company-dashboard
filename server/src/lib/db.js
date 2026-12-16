@@ -175,6 +175,53 @@ export function latestSnapshot(handle, source) {
 }
 
 /**
+ * Snapshot for `source` closest to `targetIso` within ±`windowMs` (default 45 min),
+ * or null when no snapshot falls inside the window.
+ */
+export function snapshotNear(
+  handle,
+  source,
+  targetIso,
+  { windowMs = 45 * 60 * 1000 } = {},
+) {
+  const targetMs = Date.parse(targetIso);
+  if (!Number.isFinite(targetMs)) return null;
+
+  const db_ = handle || getDb();
+  const minIso = new Date(targetMs - windowMs).toISOString();
+  const maxIso = new Date(targetMs + windowMs).toISOString();
+
+  const row = db_
+    .prepare(
+      `SELECT id, source, fetched_at, payload
+         FROM snapshots
+        WHERE source = ?
+          AND fetched_at >= ?
+          AND fetched_at <= ?
+        ORDER BY ABS(julianday(fetched_at) - julianday(?)) ASC, id DESC
+        LIMIT 1`,
+    )
+    .get(source, minIso, maxIso, new Date(targetMs).toISOString());
+
+  if (!row) return null;
+
+  let payload;
+  try {
+    payload = JSON.parse(row.payload);
+  } catch {
+    payload = null;
+  }
+
+  return {
+    id: row.id,
+    source: row.source,
+    fetchedAt: row.fetched_at,
+    payload,
+    raw: row.payload,
+  };
+}
+
+/**
  * Record the outcome of a fetch for a source.
  *
  * On success the success timestamp advances and the last error is cleared;

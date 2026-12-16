@@ -555,6 +555,7 @@
 .progress-ring__svg {
   display: block;
   transform: rotate(-90deg);
+  overflow: visible;
 }
 
 .progress-ring__track {
@@ -569,6 +570,18 @@
   stroke-width: 6;
   stroke-linecap: round;
   transition: stroke-dashoffset 450ms ease, stroke 200ms ease;
+}
+
+.progress-ring__tick-halo {
+  stroke: var(--md-surface-container);
+  stroke-width: 4.5;
+  stroke-linecap: round;
+}
+
+.progress-ring__tick {
+  stroke: var(--md-on-surface);
+  stroke-width: 2.2;
+  stroke-linecap: round;
 }
 
 .progress-ring__text {
@@ -622,6 +635,13 @@
   color: var(--md-on-surface-variant);
 }
 
+.summary-strip__value-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
 .summary-strip__value {
   font-size: 1.5rem;
   font-weight: 500;
@@ -631,8 +651,37 @@
   overflow-wrap: anywhere;
 }
 
-.summary-strip__hint {
+.pace-pill {
+  display: inline-flex;
+  align-items: center;
   font-size: 0.6875rem;
+  font-weight: 600;
+  padding: 0.125rem 0.45rem;
+  border-radius: var(--radius-full);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  background: var(--md-surface-container-high);
   color: var(--md-on-surface-variant);
+}
+
+.pace-pill[data-direction='up'] {
+  background: var(--md-success-container);
+  color: var(--md-success);
+}
+
+.pace-pill[data-direction='down'] {
+  background: var(--md-error-container);
+  color: var(--md-error);
+}
+
+.summary-strip__hint {
+  font-size: 0.72rem;
+  color: var(--md-on-surface-variant);
+  overflow-wrap: anywhere;
+}
+
+.summary-strip__subhint {
+  font-size: 0.6875rem;
+  color: var(--md-outline);
   overflow-wrap: anywhere;
 }

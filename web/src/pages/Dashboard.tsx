@@ -135,6 +135,7 @@ export function Dashboard({ config, csrfToken }: { config: PublicConfig; csrfTok
                   : null,
               data: result.data,
               fetchedAt: result.fetchedAt,
+              sameTimeYesterday: result.sameTimeYesterday ?? null,
             } as SourceEnvelope<unknown>,
           },
         }));
@@ -226,12 +227,34 @@ export function Dashboard({ config, csrfToken }: { config: PublicConfig; csrfTok
                   ratio={item.progress.ratio}
                   label={`${item.label}: ${item.progress.text}`}
                   text={item.progress.text}
+                  markerRatio={item.pace?.markerRatio}
+                  markerTitle={item.pace?.tooltip}
                 />
               ) : null}
               <div className="summary-strip__body">
                 <span className="summary-strip__label">{item.label}</span>
-                <span className="summary-strip__value">{item.value}</span>
-                <span className="summary-strip__hint">{item.hint}</span>
+                <div className="summary-strip__value-row">
+                  <span className="summary-strip__value">{item.value}</span>
+                  {item.pace ? (
+                    <span
+                      className="pace-pill"
+                      data-direction={item.pace.direction}
+                      title={item.pace.tooltip}
+                    >
+                      {item.pace.deltaText}
+                    </span>
+                  ) : null}
+                </div>
+                {item.pace ? (
+                  <>
+                    <span className="summary-strip__hint" title={item.pace.tooltip}>
+                      {item.pace.yesterdayValue} same time yest.
+                    </span>
+                    <span className="summary-strip__subhint">{item.hint}</span>
+                  </>
+                ) : (
+                  <span className="summary-strip__hint">{item.hint}</span>
+                )}
               </div>
             </div>
           ))}
@@ -281,11 +304,20 @@ export function Dashboard({ config, csrfToken }: { config: PublicConfig; csrfTok
 
 /* ------------------------------ headline ------------------------------ */
 
+type SummaryPace = {
+  yesterdayValue: string;
+  deltaText: string;
+  direction: 'up' | 'down' | 'flat';
+  markerRatio?: number;
+  tooltip?: string;
+};
+
 type SummaryItem = {
   label: string;
   value: string;
   hint: string;
   progress?: { ratio: number; text: string };
+  pace?: SummaryPace;
 };
 
 function progressOf(current: number | null | undefined, previous: number | null | undefined) {
@@ -297,12 +329,70 @@ function progressOf(current: number | null | undefined, previous: number | null 
   return { ratio, text: `${pct}%` };
 }
 
-function ProgressRing({ ratio, text, label }: { ratio: number; text: string; label: string }) {
+function paceOf(
+  current: number | null | undefined,
+  sameTimeYesterday: number | null | undefined,
+  fullYesterday: number | null | undefined,
+  formatValue: (value: number) => string,
+  prevFetchedAt?: string | null,
+): SummaryPace | undefined {
+  const cur = num(current);
+  const prev = num(sameTimeYesterday);
+  if (cur === null || prev === null) return undefined;
+
+  let direction: SummaryPace['direction'] = 'flat';
+  let deltaText = '0%';
+  if (prev > 0) {
+    const pct = Math.round(((cur - prev) / prev) * 100);
+    if (pct > 0) {
+      direction = 'up';
+      deltaText = `▲ ${pct}%`;
+    } else if (pct < 0) {
+      direction = 'down';
+      deltaText = `▼ ${Math.abs(pct)}%`;
+    }
+  } else if (cur > 0) {
+    direction = 'up';
+    deltaText = `▲ +${formatValue(cur)}`;
+  }
+
+  const full = num(fullYesterday);
+  const markerRatio =
+    full !== null && full > 0 ? Math.max(0, Math.min(1, prev / full)) : undefined;
+
+  const tooltip = prevFetchedAt
+    ? `Compared to ${formatValue(prev)} at ${dateTime(prevFetchedAt)}`
+    : undefined;
+
+  return {
+    yesterdayValue: formatValue(prev),
+    deltaText,
+    direction,
+    markerRatio,
+    tooltip,
+  };
+}
+
+function ProgressRing({
+  ratio,
+  text,
+  label,
+  markerRatio,
+  markerTitle,
+}: {
+  ratio: number;
+  text: string;
+  label: string;
+  markerRatio?: number;
+  markerTitle?: string;
+}) {
   const radius = 26;
   const circumference = 2 * Math.PI * radius;
   const clamped = Math.min(1, Math.max(0, ratio));
   const offset = circumference * (1 - clamped);
   const beat = ratio >= 1;
+  const markerDeg =
+    markerRatio !== undefined ? Math.min(1, Math.max(0, markerRatio)) * 360 : null;
 
   return (
     <div
@@ -313,6 +403,7 @@ function ProgressRing({ ratio, text, label }: { ratio: number; text: string; lab
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(ratio * 100)}
+      title={markerTitle}
     >
       <svg className="progress-ring__svg" viewBox="0 0 64 64" width={64} height={64} aria-hidden="true">
         <circle className="progress-ring__track" cx={32} cy={32} r={radius} />
@@ -325,6 +416,24 @@ function ProgressRing({ ratio, text, label }: { ratio: number; text: string; lab
             strokeDasharray={circumference}
             strokeDashoffset={offset}
           />
+        ) : null}
+        {markerDeg !== null ? (
+          <g transform={`rotate(${markerDeg} 32 32)`}>
+            <line
+              className="progress-ring__tick-halo"
+              x1={32 + radius - 4.5}
+              y1={32}
+              x2={32 + radius + 4.5}
+              y2={32}
+            />
+            <line
+              className="progress-ring__tick"
+              x1={32 + radius - 4}
+              y1={32}
+              x2={32 + radius + 4}
+              y2={32}
+            />
+          </g>
         ) : null}
       </svg>
       <span className="progress-ring__text">{text}</span>
@@ -341,24 +450,45 @@ function buildSummary(states: Record<string, SourceState>): SummaryItem[] {
   const items: SummaryItem[] = [];
 
   const ga4 = states.ga4?.envelope?.data as Ga4Payload | null | undefined;
+  const ga4Prev = states.ga4?.envelope?.sameTimeYesterday;
+  const ga4PrevPayload = ga4Prev?.payload as Ga4Payload | null | undefined;
   const sa = states.simpleAnalytics?.envelope?.data as SimpleAnalyticsPayload | null | undefined;
   if (ga4?.sections?.daily?.ok) {
+    const prevDaily = ga4PrevPayload?.sections?.daily?.ok ? ga4PrevPayload.sections.daily : null;
     items.push({
       label: 'Visitors today',
       value: count(ga4.sections.daily.today.totalUsers),
-      hint: `Yesterday: ${count(ga4.sections.daily.yesterday.totalUsers)}`,
+      hint: prevDaily
+        ? `${count(ga4.sections.daily.yesterday.totalUsers)} full yesterday`
+        : `Yesterday: ${count(ga4.sections.daily.yesterday.totalUsers)}`,
       progress: progressOf(
         ga4.sections.daily.today.totalUsers,
         ga4.sections.daily.yesterday.totalUsers,
+      ),
+      pace: paceOf(
+        ga4.sections.daily.today.totalUsers,
+        prevDaily?.today.totalUsers,
+        ga4.sections.daily.yesterday.totalUsers,
+        count,
+        ga4Prev?.fetchedAt,
       ),
     });
     items.push({
       label: 'Page views today',
       value: count(ga4.sections.daily.today.screenPageViews),
-      hint: `Yesterday: ${count(ga4.sections.daily.yesterday.screenPageViews)}`,
+      hint: prevDaily
+        ? `${count(ga4.sections.daily.yesterday.screenPageViews)} full yesterday`
+        : `Yesterday: ${count(ga4.sections.daily.yesterday.screenPageViews)}`,
       progress: progressOf(
         ga4.sections.daily.today.screenPageViews,
         ga4.sections.daily.yesterday.screenPageViews,
+      ),
+      pace: paceOf(
+        ga4.sections.daily.today.screenPageViews,
+        prevDaily?.today.screenPageViews,
+        ga4.sections.daily.yesterday.screenPageViews,
+        count,
+        ga4Prev?.fetchedAt,
       ),
     });
   } else if (ga4?.sections?.totals?.ok) {
@@ -376,14 +506,29 @@ function buildSummary(states: Record<string, SourceState>): SummaryItem[] {
   }
 
   const gsc = states.searchConsole?.envelope?.data as SearchConsolePayload | null | undefined;
+  const gscPrev = states.searchConsole?.envelope?.sameTimeYesterday;
+  const gscPrevPayload = gscPrev?.payload as SearchConsolePayload | null | undefined;
   if (gsc?.daily?.today || gsc?.daily?.yesterday) {
     const todayClicks = gsc.daily.today ? count(gsc.daily.today.clicks) : 'Pending';
     const yesterdayClicks = gsc.daily.yesterday ? count(gsc.daily.yesterday.clicks) : 'Pending';
+    const prevTodayClicks =
+      gscPrevPayload?.daily?.today &&
+      gscPrevPayload.daily.todayDate !== gsc.daily.todayDate
+        ? gscPrevPayload.daily.today.clicks
+        : null;
+    const pace = paceOf(
+      gsc.daily.today?.clicks,
+      prevTodayClicks,
+      gsc.daily.yesterday?.clicks,
+      count,
+      gscPrev?.fetchedAt,
+    );
     items.push({
       label: 'Search clicks today',
       value: todayClicks,
-      hint: `Yesterday: ${yesterdayClicks}`,
+      hint: pace ? `${yesterdayClicks} full yesterday` : `Yesterday: ${yesterdayClicks}`,
       progress: progressOf(gsc.daily.today?.clicks, gsc.daily.yesterday?.clicks),
+      pace,
     });
   } else if (gsc?.daily?.latest) {
     items.push({
@@ -403,18 +548,39 @@ function buildSummary(states: Record<string, SourceState>): SummaryItem[] {
   }
 
   const ads = states.adsense?.envelope?.data as AdSensePayload | null | undefined;
+  const adsPrev = states.adsense?.envelope?.sameTimeYesterday;
+  const adsPrevPayload = adsPrev?.payload as AdSensePayload | null | undefined;
   const adsDaily = ads?.sections?.daily;
   const adsSummary = ads?.sections?.summary;
   if (adsDaily?.ok && (adsDaily.today || adsDaily.yesterday)) {
     const currency = adsDaily.currency ?? (adsSummary?.ok ? adsSummary.currency : null);
+    const prevAdsDaily = adsPrevPayload?.sections?.daily;
+    const prevSameDayEarnings =
+      prevAdsDaily?.ok &&
+      (prevAdsDaily.today || prevAdsDaily.yesterday) &&
+      (!adsDaily.todayDate || prevAdsDaily.todayDate !== adsDaily.todayDate)
+        ? (prevAdsDaily.today?.estimatedEarnings ?? 0)
+        : null;
+    const fmtMoney = (value: number) => money(value, currency);
+    const fullYesterdayFormatted = adsDaily.yesterday
+      ? money(adsDaily.yesterday.estimatedEarnings, currency)
+      : money(0, currency);
+    const pace = paceOf(
+      adsDaily.today?.estimatedEarnings ?? 0,
+      prevSameDayEarnings,
+      adsDaily.yesterday?.estimatedEarnings,
+      fmtMoney,
+      adsPrev?.fetchedAt,
+    );
     items.push({
       label: 'Ad revenue today',
       value: adsDaily.today ? money(adsDaily.today.estimatedEarnings, currency) : money(0, currency),
-      hint: `Yesterday: ${adsDaily.yesterday ? money(adsDaily.yesterday.estimatedEarnings, currency) : money(0, currency)}`,
+      hint: pace ? `${fullYesterdayFormatted} full yesterday` : `Yesterday: ${fullYesterdayFormatted}`,
       progress: progressOf(
         adsDaily.today?.estimatedEarnings ?? 0,
         adsDaily.yesterday?.estimatedEarnings,
       ),
+      pace,
     });
   } else if (adsSummary?.ok && adsSummary.estimatedEarnings !== undefined) {
     items.push({

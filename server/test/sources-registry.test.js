@@ -27,7 +27,7 @@ process.env.NODE_ENV = 'test';
 const { loadConfig } = await import('../src/lib/config.js');
 const { csrfProtection } = await import('../src/middleware/auth.js');
 const { sourcesRouter } = await import('../src/routes/sources.js');
-const { getDb, runMigrations } = await import('../src/lib/db.js');
+const { getDb, runMigrations, saveSnapshot } = await import('../src/lib/db.js');
 const express = (await import('express')).default;
 
 runMigrations(getDb());
@@ -190,4 +190,22 @@ test('an unknown source is still 404, not a silent 500', async () => {
     return response.json();
   });
   assert.equal(body.error, 'unknown_source');
+});
+
+test('GET /api/sources/:source attaches sameTimeYesterday from ~24h before the latest snapshot', async () => {
+  const db = getDb();
+  saveSnapshot(db, 'adsense', { ok: true, amount: 2.2 }, { fetchedAt: '2026-07-01T14:05:00.000Z' });
+  saveSnapshot(db, 'adsense', { ok: true, amount: 3.0 }, { fetchedAt: '2026-07-02T14:00:00.000Z' });
+
+  const config = configWithEnv(NEUTRAL);
+  const body = await withApp(config, async (base) => {
+    const response = await fetch(`${base}/api/sources/adsense`);
+    assert.equal(response.status, 200);
+    return response.json();
+  });
+
+  assert.deepEqual(body.data, { ok: true, amount: 3.0 });
+  assert.ok(body.sameTimeYesterday, 'sameTimeYesterday is populated');
+  assert.equal(body.sameTimeYesterday.fetchedAt, '2026-07-01T14:05:00.000Z');
+  assert.deepEqual(body.sameTimeYesterday.payload, { ok: true, amount: 2.2 });
 });

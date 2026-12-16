@@ -13,6 +13,7 @@ import {
   resolveDbPath,
   runMigrations,
   saveSnapshot,
+  snapshotNear,
 } from '../src/lib/db.js';
 
 /** Fresh temp data dir per test so nothing leaks between cases. */
@@ -233,6 +234,28 @@ test('the db survives a close and reopen with data intact', () => {
     const reopened = getDb({ dataDir: dir });
     assert.deepEqual(runMigrations(reopened), [], 'migrations already applied on reopen');
     assert.deepEqual(latestSnapshot(reopened, 'openrouter').payload, { persisted: true });
+  } finally {
+    closeDb();
+  }
+});
+
+test('snapshotNear returns the closest snapshot within the window and null outside it', () => {
+  const { db } = freshDb();
+  try {
+    saveSnapshot(db, 'adsense', { earnings: 1.5 }, { fetchedAt: '2026-06-10T13:00:00.000Z' });
+    saveSnapshot(db, 'adsense', { earnings: 2.2 }, { fetchedAt: '2026-06-10T14:10:00.000Z' });
+    saveSnapshot(db, 'adsense', { earnings: 2.6 }, { fetchedAt: '2026-06-10T14:40:00.000Z' });
+    saveSnapshot(db, 'ga4', { users: 99 }, { fetchedAt: '2026-06-10T14:00:00.000Z' });
+
+    const hit = snapshotNear(db, 'adsense', '2026-06-10T14:00:00.000Z');
+    assert.ok(hit, 'finds a snapshot within ±45 min');
+    assert.equal(hit.fetchedAt, '2026-06-10T14:10:00.000Z');
+    assert.deepEqual(hit.payload, { earnings: 2.2 });
+
+    const miss = snapshotNear(db, 'adsense', '2026-06-10T18:00:00.000Z');
+    assert.equal(miss, null, 'returns null when nothing falls in the window');
+
+    assert.equal(snapshotNear(db, 'adsense', 'not-a-date'), null, 'invalid target returns null');
   } finally {
     closeDb();
   }

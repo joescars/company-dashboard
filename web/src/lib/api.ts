@@ -105,6 +105,7 @@ export interface SourceEnvelope<T> {
   snapshot: { id: number; fetchedAt: string; payload: T } | null;
   data: T | null;
   fetchedAt: string | null;
+  sameTimeYesterday?: { id: number; fetchedAt: string; payload: T } | null;
 }
 
 export interface RefreshResult<T> {
@@ -115,6 +116,7 @@ export interface RefreshResult<T> {
   snapshotId: number | null;
   health: SourceHealth;
   data: T | null;
+  sameTimeYesterday?: { id: number; fetchedAt: string; payload: T } | null;
   error?: string;
   message?: string;
 }
