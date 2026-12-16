@@ -22,6 +22,19 @@ Node install, no build step, no source checkout.
 Every source is **optional**. An instance enables only the sources it has credentials for;
 the others are simply not shown. A company that runs no ads has no AdSense tile.
 
+## Highlights
+
+- **Today vs. Yesterday headline strip** with circular progress rings for visitors, page
+  views, search clicks, and ad revenue (turning green once today beats yesterday).
+- **Period toggles** (`Today` / `Yesterday` / `28d`–`30d`) on GA4, Search Console, and
+  AdSense cards to switch between daily snapshots and trailing totals.
+- **Auto-refresh** every 10 minutes while the tab is open, plus on-demand **Refresh** /
+  **Refresh all** actions backed by a local SQLite snapshot cache.
+- **Time zone aware** reporting windows via `TIMEZONE` so "Today" and "Yesterday" roll
+  over at your local midnight rather than UTC.
+- **Light & dark themes** with configurable Material 3 accent color and a built-in
+  **Environment** view (`/admin`) to inspect configured variables without exposing values.
+
 ## Design goals
 
 - **Configurable, not forked.** Company name, branding, and all per-source IDs come from
@@ -76,10 +89,12 @@ credential (where to click, what the IDs look like, and what permissions to gran
 
 - **Company + branding:** `COMPANY_NAME`, `COMPANY_SITE_URL`, `COMPANY_LOGO_URL`,
   `COMPANY_THEME_ACCENT`.
+- **Time zone:** `TIMEZONE` (IANA name such as `America/New_York`; defaults to `TZ` or
+  `UTC`) so daily "Today" / "Yesterday" windows match your local day.
 - **Per-source IDs:** e.g. `GA4_PROPERTY_ID`, `GSC_SITE_URL`, `ADSENSE_ACCOUNT_ID`,
   `SIMPLE_ANALYTICS_SITE`, `AZURE_RESOURCE_IDS`.
-- **Credentials:** OAuth client, Google service-account JSON (base64), Azure service
-  principal, OpenRouter keys, Simple Analytics key.
+- **Credentials:** OAuth client, Google service-account JSON (base64), AdSense OAuth
+  refresh token, Azure service principal, OpenRouter keys, Simple Analytics key.
 - **Enable/disable a source:** leave its variables blank to hide it, or set
   `SOURCES_ENABLED` explicitly.
 
@@ -90,7 +105,7 @@ credential (where to click, what the IDs look like, and what permissions to gran
 | Login (all setups) | Google OAuth client — `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_CALLBACK_URL`, `ADMIN_EMAILS` |
 | Search Console | Service account + `GSC_SITE_URL` |
 | Google Analytics 4 | Service account + `GA4_PROPERTY_ID` |
-| AdSense | Service account + `ADSENSE_ACCOUNT_ID` |
+| AdSense | OAuth refresh token (`ADSENSE_REFRESH_TOKEN`, via `scripts/adsense-oauth-setup.mjs`) + `ADSENSE_ACCOUNT_ID` |
 | Simple Analytics | `SIMPLE_ANALYTICS_API_KEY` + `SIMPLE_ANALYTICS_SITE` |
 | Azure | Service principal + `AZURE_SUBSCRIPTION_ID` + `AZURE_RESOURCE_IDS` |
 | OpenRouter | `OPENROUTER_API_KEY` (management key optional) |
