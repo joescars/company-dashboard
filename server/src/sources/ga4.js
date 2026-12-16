@@ -1,4 +1,5 @@
 import { getAccessToken } from '../lib/google.js';
+import { localIsoDate, monthStartIso, resolveTimeZone } from '../lib/time.js';
 
 /**
  * Google Analytics 4 source.
@@ -189,6 +190,7 @@ export function shapeDaily(data) {
   return {
     today: byRange.get('today') ?? zero(),
     yesterday: byRange.get('yesterday') ?? zero(),
+    ...(byRange.has('mtd') ? { mtd: byRange.get('mtd') } : {}),
   };
 }
 
@@ -267,6 +269,9 @@ export async function fetchGa4(config, { fetchImpl, now = () => new Date(), ...r
 
   const doFetch = fetchImpl ?? globalThis.fetch;
   const stamp = now() ?? new Date();
+  const timeZone = config?.timeZone ?? resolveTimeZone();
+  const monthStart = monthStartIso(stamp, timeZone);
+  const todayIso = localIsoDate(stamp, timeZone);
 
   /** Read the token once; a credential failure fails both sections alike. */
   let token;
@@ -416,13 +421,20 @@ export async function fetchGa4(config, { fetchImpl, now = () => new Date(), ...r
     'daily',
     propertyId,
     {
-      dateRanges: DAILY_DATE_RANGES,
+      dateRanges: [
+        ...DAILY_DATE_RANGES,
+        { name: 'mtd', startDate: monthStart, endDate: 'today' },
+      ],
       metrics: DAILY_METRICS.map((name) => ({ name })),
     },
     { token, fetchImpl: doFetch },
   );
   sections.daily = dailyResult.ok
-    ? { ok: true, ...shapeDaily(dailyResult.data) }
+    ? {
+        ok: true,
+        ...shapeDaily(dailyResult.data),
+        mtdPeriod: { startDate: monthStart, endDate: todayIso },
+      }
     : dailyResult;
   if (!sections.daily.ok) errors.daily = sections.daily.error;
 

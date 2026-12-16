@@ -1,5 +1,5 @@
 import { getAccessToken, getOAuthAccessToken } from '../lib/google.js';
-import { resolveTimeZone, shiftIsoDate, trailingPeriod } from '../lib/time.js';
+import { monthStartIso, resolveTimeZone, shiftIsoDate, trailingPeriod } from '../lib/time.js';
 
 /**
  * Google AdSense source: 30-day estimated earnings, page views and audience.
@@ -322,6 +322,23 @@ export async function fetchAdSense(
   const shaped = shapeReport(reportResult.report, { days });
   const todayDate = period.endDate;
   const yesterdayDate = shiftIsoDate(todayDate, -1);
+  const monthStart = monthStartIso(stamp, timeZone);
+  const mtdRows = shaped.daily.filter((row) => typeof row.date === 'string' && row.date >= monthStart);
+  let mtdEarnings = 0;
+  let mtdPageViews = 0;
+  let mtdImpressions = 0;
+  let mtdClicks = 0;
+  for (const row of mtdRows) {
+    mtdEarnings += row.estimatedEarnings ?? 0;
+    mtdPageViews += row.pageViews ?? 0;
+    mtdImpressions += row.impressions ?? 0;
+    mtdClicks += row.clicks ?? 0;
+  }
+  const mtdEarningsRounded = round(mtdEarnings);
+  const mtdRpm =
+    mtdPageViews > 0 && Number.isFinite(mtdEarningsRounded)
+      ? round((mtdEarningsRounded / mtdPageViews) * 1000)
+      : null;
 
   const today = shaped.daily.find((row) => row.date === todayDate) ?? null;
   const yesterday = shaped.daily.find((row) => row.date === yesterdayDate) ?? null;
@@ -330,6 +347,17 @@ export async function fetchAdSense(
     ok: true,
     currency: shaped.currency,
     ...shaped.summary,
+  };
+  sections.mtd = {
+    ok: true,
+    currency: shaped.currency,
+    startDate: monthStart,
+    endDate: todayDate,
+    estimatedEarnings: mtdEarningsRounded,
+    pageViews: mtdPageViews,
+    impressions: mtdImpressions,
+    clicks: mtdClicks,
+    rpm: mtdRpm,
   };
   sections.daily = {
     ok: true,

@@ -192,6 +192,7 @@ export function Dashboard({ config, csrfToken }: { config: PublicConfig; csrfTok
     return stamps.sort().at(-1) ?? null;
   }, [states]);
 
+  const rollup = useMemo(() => buildMonthlyRollup(states), [states]);
   const summary = useMemo(() => buildSummary(states), [states]);
 
   return (
@@ -217,6 +218,50 @@ export function Dashboard({ config, csrfToken }: { config: PublicConfig; csrfTok
           </button>
         ) : null}
       </header>
+
+      {rollup ? (
+        <section className="rollup-bar" aria-label="Current month rollup summary">
+          <div className="rollup-bar__period">
+            <div className="rollup-bar__month-row">
+              <span className="rollup-bar__title">{rollup.monthLabel}</span>
+              <span className="rollup-bar__window">{rollup.dayLabel}</span>
+            </div>
+            <div
+              className="rollup-bar__track"
+              role="progressbar"
+              aria-label={`Month progress ${rollup.monthPct}%`}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={rollup.monthPct}
+            >
+              <div className="rollup-bar__fill" style={{ width: `${rollup.monthPct}%` }} />
+            </div>
+          </div>
+
+          <div className="rollup-bar__items">
+            {rollup.items.map((item) => (
+              <div className="rollup-bar__item" key={item.label} title={item.tooltip}>
+                <span className="rollup-bar__label">{item.label}</span>
+                <div className="rollup-bar__value-row">
+                  <span className="rollup-bar__value">{item.value}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {rollup.net ? (
+            <div className="rollup-bar__net" title={rollup.net.tooltip}>
+              <span className="rollup-bar__label">Net MTD</span>
+              <span
+                className="rollup-bar__net-value"
+                data-negative={rollup.net.negative ? 'true' : undefined}
+              >
+                {rollup.net.value}
+              </span>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
 
       {summary.length > 0 ? (
         <section className="summary-strip" aria-label="Headline numbers">
@@ -300,6 +345,178 @@ export function Dashboard({ config, csrfToken }: { config: PublicConfig; csrfTok
       </footer>
     </div>
   );
+}
+
+/* --------------------------- monthly rollup --------------------------- */
+
+type RollupItem = {
+  label: string;
+  value: string;
+  tooltip?: string;
+};
+
+type MonthlyRollup = {
+  monthLabel: string;
+  dayLabel: string;
+  monthPct: number;
+  items: RollupItem[];
+  net?: { value: string; negative: boolean; tooltip: string };
+};
+
+/**
+ * Current-month (MTD) ledger bar above the daily summary strip. Uses only
+ * current-calendar-month data from loaded source payloads (e.g. Dec 1 – Dec 16)
+ * and omits any source that isn't configured or hasn't reported MTD yet.
+ */
+function buildMonthlyRollup(states: Record<string, SourceState>): MonthlyRollup | null {
+  const items: RollupItem[] = [];
+
+  const now = new Date();
+  const year = now.getFullYear();
+  const monthIndex = now.getMonth();
+  const dayOfMonth = now.getDate();
+  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+  const monthPct = Math.max(1, Math.min(100, Math.round((dayOfMonth / daysInMonth) * 100)));
+  const monthStart = `${year}-${String(monthIndex + 1).padStart(2, '0')}-01`;
+  const monthLabel = now.toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+  const dayLabel = `Day ${dayOfMonth}/${daysInMonth}`;
+
+  const ga4 = states.ga4?.envelope?.data as Ga4Payload | null | undefined;
+  const ga4Daily = ga4?.sections?.daily?.ok ? ga4.sections.daily : null;
+  const ga4Mtd = ga4Daily?.mtd ?? null;
+  const sa = states.simpleAnalytics?.envelope?.data as SimpleAnalyticsPayload | null | undefined;
+  const saDays = sa?.sections?.daily?.ok ? sa.sections.daily.days : null;
+
+  if (ga4Mtd) {
+    const ga4Span = ga4Daily?.mtdPeriod ? periodSpan(ga4Daily.mtdPeriod) : `${monthLabel} MTD`;
+    if (num(ga4Mtd.totalUsers) !== null) {
+      items.push({
+        label: 'Visitors',
+        value: count(ga4Mtd.totalUsers),
+        tooltip: `Google Analytics 4 · ${ga4Span}`,
+      });
+    }
+    if (num(ga4Mtd.screenPageViews) !== null) {
+      items.push({
+        label: 'Page views',
+        value: count(ga4Mtd.screenPageViews),
+        tooltip: `Google Analytics 4 · ${ga4Span}`,
+      });
+    }
+  } else if (saDays && saDays.length > 0) {
+    const mtdDays = saDays.filter((day) => day.date >= monthStart);
+    if (mtdDays.length > 0) {
+      const visitors = mtdDays.reduce((sum, day) => sum + (num(day.visitors) ?? 0), 0);
+      const pageviews = mtdDays.reduce((sum, day) => sum + (num(day.pageviews) ?? 0), 0);
+      items.push({
+        label: 'Visitors',
+        value: count(visitors),
+        tooltip: `Simple Analytics · ${monthLabel} MTD`,
+      });
+      items.push({
+        label: 'Page views',
+        value: count(pageviews),
+        tooltip: `Simple Analytics · ${monthLabel} MTD`,
+      });
+    }
+  }
+
+  const gsc = states.searchConsole?.envelope?.data as SearchConsolePayload | null | undefined;
+  if (gsc?.mtd && num(gsc.mtd.clicks) !== null) {
+    const gscSpan = periodSpan({ startDate: gsc.mtd.startDate, endDate: gsc.mtd.endDate });
+    items.push({
+      label: 'Search clicks',
+      value: count(gsc.mtd.clicks),
+      tooltip: `Search Console (${gscSpan}) · CTR ${percentFromRatio(gsc.mtd.ctr)} · avg pos ${position(gsc.mtd.position)}`,
+    });
+  }
+
+  const ads = states.adsense?.envelope?.data as AdSensePayload | null | undefined;
+  const adsMtd = ads?.sections?.mtd?.ok ? ads.sections.mtd : null;
+  const adsDaily = ads?.sections?.daily?.ok ? ads.sections.daily : null;
+  const adsSummary = ads?.sections?.summary?.ok ? ads.sections.summary : null;
+  let adRevenue: number | null = null;
+  let adCurrency: string | null = null;
+  let adTooltip: string | undefined;
+
+  if (adsMtd && num(adsMtd.estimatedEarnings) !== null) {
+    adRevenue = num(adsMtd.estimatedEarnings);
+    adCurrency = adsMtd.currency ?? (adsSummary?.currency ?? null);
+    const span = periodSpan({ startDate: adsMtd.startDate, endDate: adsMtd.endDate });
+    adTooltip =
+      adsMtd.rpm != null
+        ? `AdSense (${span}) · RPM ${money(adsMtd.rpm, adCurrency)}`
+        : `AdSense · ${span}`;
+  } else if (adsDaily) {
+    const rows = (adsDaily.rows ?? adsDaily.days ?? []).filter(
+      (row) => typeof row.date === 'string' && row.date >= monthStart,
+    );
+    if (rows.length > 0) {
+      adRevenue = rows.reduce((sum, row) => sum + (num(row.estimatedEarnings) ?? 0), 0);
+      adCurrency = adsDaily.currency ?? adsSummary?.currency ?? null;
+      adTooltip = `AdSense · ${monthLabel} MTD`;
+    }
+  }
+
+  if (adRevenue !== null) {
+    items.push({
+      label: 'Ad revenue',
+      value: money(adRevenue, adCurrency),
+      tooltip: adTooltip,
+    });
+  }
+
+  const azure = states.azure?.envelope?.data as AzurePayload | null | undefined;
+  const azureCost = azure?.sections?.cost?.ok ? azure.sections.cost : null;
+  const or = states.openrouter?.envelope?.data as OpenRouterPayload | null | undefined;
+  const orKey = or?.sections?.key?.ok ? or.sections.key : null;
+  const orActivity = or?.sections?.activity?.ok ? or.sections.activity : null;
+
+  // Azure Cost Management already queries timeframe: 'MonthToDate'.
+  const azureTotal = azureCost ? num(azureCost.total) : null;
+  const orDailyRows = orActivity?.daily ?? orActivity?.points ?? null;
+  const orMtdFromActivity =
+    orDailyRows && orDailyRows.length > 0
+      ? orDailyRows
+          .filter((row) => typeof row.date === 'string' && row.date >= monthStart)
+          .reduce((sum, row) => sum + (num(row.usage) ?? 0), 0)
+      : null;
+  const orTotal = orMtdFromActivity ?? num(orKey?.usageMonthly);
+  const aiSpend = azureTotal !== null || orTotal !== null ? (azureTotal ?? 0) + (orTotal ?? 0) : null;
+  const spendCurrency = azureCost?.currency ?? adCurrency ?? 'USD';
+
+  if (aiSpend !== null) {
+    const parts = [
+      azureTotal !== null ? `Azure MTD ${money(azureTotal, spendCurrency)}` : null,
+      orTotal !== null ? `OpenRouter MTD ${money(orTotal, 'USD')}` : null,
+    ].filter(Boolean);
+    items.push({
+      label: 'AI spend',
+      value: money(aiSpend, spendCurrency),
+      tooltip: parts.join(' + '),
+    });
+  }
+
+  if (items.length === 0) return null;
+
+  let net: MonthlyRollup['net'];
+  if (adRevenue !== null && aiSpend !== null) {
+    const netValue = adRevenue - aiSpend;
+    const currency = adCurrency ?? spendCurrency;
+    net = {
+      value: `${netValue >= 0 ? '+' : ''}${money(netValue, currency)}`,
+      negative: netValue < 0,
+      tooltip: `${monthLabel} MTD: Ad revenue (${money(adRevenue, currency)}) minus AI spend (${money(aiSpend, currency)})`,
+    };
+  }
+
+  return {
+    monthLabel,
+    dayLabel,
+    monthPct,
+    items,
+    net,
+  };
 }
 
 /* ------------------------------ headline ------------------------------ */

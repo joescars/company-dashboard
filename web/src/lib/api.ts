@@ -152,10 +152,19 @@ export interface OpenRouterPayload {
   fetchedAt: string;
   hasManagementKey?: boolean;
   sections: {
-    key?: Section<{ label: string | null; limit: number | null; usage: number | null; remaining: number | null }>;
+    key?: Section<{
+      label: string | null;
+      limit: number | null;
+      usage: number | null;
+      usageDaily?: number | null;
+      usageWeekly?: number | null;
+      usageMonthly?: number | null;
+      remaining: number | null;
+    }>;
     credits?: Section<{ totalCredits: number | null; totalUsage: number | null; remaining: number | null }>;
     activity?: Section<{
       points: { date: string; requests: number; usage: number }[];
+      daily?: { date: string; requests: number; usage: number }[];
       totals: { requests: number; usage: number };
     }>;
   };
@@ -175,6 +184,14 @@ export interface SearchConsolePayload {
   period?: { startDate: string; endDate: string };
   /** `ctr` is a ratio (0.0336), exactly as the Search Console API returns it. */
   totals?: { clicks: number; impressions: number; ctr: number; position: number };
+  mtd?: {
+    startDate: string;
+    endDate: string;
+    clicks: number;
+    impressions: number;
+    ctr: number;
+    position: number;
+  };
   daily?: {
     todayDate: string;
     yesterdayDate: string;
@@ -224,6 +241,8 @@ export interface Ga4Payload {
     daily?: Section<{
       today: Ga4DailyBucket;
       yesterday: Ga4DailyBucket;
+      mtd?: Ga4DailyBucket | null;
+      mtdPeriod?: { startDate: string; endDate: string };
     }>;
   };
   errors: Record<string, string> | null;
@@ -245,6 +264,16 @@ export interface AdSensePayload {
   sections: {
     summary?: Section<{
       currency: string | null;
+      estimatedEarnings: number | null;
+      pageViews: number | null;
+      impressions: number | null;
+      clicks: number | null;
+      rpm: number | null;
+    }>;
+    mtd?: Section<{
+      currency: string | null;
+      startDate: string;
+      endDate: string;
       estimatedEarnings: number | null;
       pageViews: number | null;
       impressions: number | null;

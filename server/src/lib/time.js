@@ -55,3 +55,8 @@ export function trailingPeriod(days, now = new Date(), timeZone = 'UTC') {
   const startDate = shiftIsoDate(endDate, -(days - 1));
   return { startDate, endDate };
 }
+
+/** First calendar day (`YYYY-MM-01`) of `date`'s month in `timeZone`. */
+export function monthStartIso(date = new Date(), timeZone = 'UTC') {
+  return `${localIsoDate(date, timeZone).slice(0, 7)}-01`;
+}

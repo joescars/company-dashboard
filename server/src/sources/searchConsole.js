@@ -1,5 +1,11 @@
 import { getAccessToken } from '../lib/google.js';
-import { localIsoDate, resolveTimeZone, shiftIsoDate, trailingPeriod } from '../lib/time.js';
+import {
+  localIsoDate,
+  monthStartIso,
+  resolveTimeZone,
+  shiftIsoDate,
+  trailingPeriod,
+} from '../lib/time.js';
 
 /**
  * Google Search Console source.
@@ -181,6 +187,8 @@ export async function fetchSearchConsole(
   const tz = timeZone ?? resolveTimeZone();
   const period = periodFor(days, stamp, tz);
   const dailyPeriod = periodFor(DAILY_LOOKBACK_DAYS, stamp, tz);
+  const monthStart = monthStartIso(stamp, tz);
+  const dailyStartDate = monthStart < dailyPeriod.startDate ? monthStart : dailyPeriod.startDate;
 
   try {
     const token = await getAccessToken(SCOPE, { fetchImpl });
@@ -219,15 +227,21 @@ export async function fetchSearchConsole(
       `${API_BASE}/sites/${encodeSite(siteUrl)}/searchAnalytics/query`,
       token,
       {
-        startDate: dailyPeriod.startDate,
+        startDate: dailyStartDate,
         endDate: dailyPeriod.endDate,
         dimensions: DATE_DIMENSIONS,
         dataState: 'all',
-        rowLimit: DAILY_LOOKBACK_DAYS,
+        rowLimit: 31,
       },
       fetchImpl,
     );
     const daily = shapeDaily(byDate.rows, stamp, tz);
+    const mtdRows = daily.rows.filter((row) => row.date >= monthStart);
+    const mtd = {
+      startDate: monthStart,
+      endDate: daily.todayDate,
+      ...sumTotals(mtdRows),
+    };
     const byYesterdayQuery = await postJson(
       `${API_BASE}/sites/${encodeSite(siteUrl)}/searchAnalytics/query`,
       token,
@@ -261,6 +275,7 @@ export async function fetchSearchConsole(
         yesterdayQueries: mapRows(byYesterdayQuery.rows),
         pages: mapRows(byPage.rows),
         totals: sumTotals(byQuery.rows),
+        mtd,
         daily,
         period,
       },
