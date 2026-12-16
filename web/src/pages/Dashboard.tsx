@@ -193,21 +193,6 @@ export function Dashboard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabledSources.map((source) => source.key).join(',')]);
 
-  useEffect(() => {
-    if (!onRefreshActionChange) return;
-    if (enabledSources.length === 0) {
-      onRefreshActionChange(null);
-      return;
-    }
-    onRefreshActionChange({ onRefresh: refreshAll, refreshing: refreshingAll });
-  }, [enabledSources.length, onRefreshActionChange, refreshAll, refreshingAll]);
-
-  useEffect(() => {
-    return () => {
-      onRefreshActionChange?.(null);
-    };
-  }, [onRefreshActionChange]);
-
   const newestFetch = useMemo(() => {
     const stamps = Object.values(states)
       .map((state) => state.envelope?.fetchedAt)
@@ -216,22 +201,42 @@ export function Dashboard({
     return stamps.sort().at(-1) ?? null;
   }, [states]);
 
+  const lastUpdatedText = newestFetch
+    ? `Last updated ${relativeTime(newestFetch)}`
+    : 'No data fetched yet';
+
+  useEffect(() => {
+    if (!onRefreshActionChange) return;
+    if (enabledSources.length === 0) {
+      onRefreshActionChange(null);
+      return;
+    }
+    onRefreshActionChange({
+      onRefresh: refreshAll,
+      refreshing: refreshingAll,
+      lastUpdated: lastUpdatedText,
+      lastUpdatedTitle: newestFetch,
+    });
+  }, [
+    enabledSources.length,
+    lastUpdatedText,
+    newestFetch,
+    onRefreshActionChange,
+    refreshAll,
+    refreshingAll,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      onRefreshActionChange?.(null);
+    };
+  }, [onRefreshActionChange]);
+
   const monthMtd = useMemo(() => buildMonthMtd(states), [states]);
   const summary = useMemo(() => buildSummary(states, monthMtd), [states, monthMtd]);
 
   return (
     <div className="dashboard">
-      <header className="dashboard__head">
-        <div>
-          <h1 className="dashboard__title">{config.companyName}</h1>
-          <p className="dashboard__subtitle">
-            {newestFetch
-              ? `Most recent data ${relativeTime(newestFetch)}`
-              : 'No data fetched yet'}
-            {config.siteUrl ? ` · ${hostOf(config.siteUrl)}` : ''}
-          </p>
-        </div>
-      </header>
 
       {summary.length > 0 ? (
         <section className="unified-strip" aria-label="Today and current month summary">
@@ -953,14 +958,6 @@ function subtitleFor(key: SourceKey): string {
       return 'Simple Analytics';
     default:
       return '';
-  }
-}
-
-function hostOf(url: string): string {
-  try {
-    return new URL(url).host;
-  } catch {
-    return url;
   }
 }
 

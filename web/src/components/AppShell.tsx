@@ -7,6 +7,8 @@ import type { ThemeMode } from '../lib/theme.js';
 export type HeaderRefreshAction = {
   onRefresh: () => void;
   refreshing: boolean;
+  lastUpdated?: string | null;
+  lastUpdatedTitle?: string | null;
 };
 
 /**
@@ -135,7 +137,17 @@ export function AppShell({
       <header ref={headerRef} className="app-header">
         <div className="app-header__brand">
           {logo ? <img src={logo} alt="" height={28} className="app-header__logo" /> : null}
-          <span className="app-header__name">{name}</span>
+          <div className="app-header__brand-text">
+            <span className="app-header__name">{name}</span>
+            {refreshAction?.lastUpdated ? (
+              <span
+                className="app-header__updated"
+                title={refreshAction.lastUpdatedTitle ?? undefined}
+              >
+                {refreshAction.lastUpdated}
+              </span>
+            ) : null}
+          </div>
         </div>
 
         {signedIn ? (

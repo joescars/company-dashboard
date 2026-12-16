@@ -53,28 +53,6 @@
   }
 }
 
-.dashboard__head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 1rem;
-  flex-wrap: wrap;
-}
-
-.dashboard__title {
-  margin: 0;
-  font-size: 1.75rem;
-  font-weight: 500;
-  letter-spacing: -0.01em;
-  color: var(--md-on-surface);
-}
-
-.dashboard__subtitle {
-  margin: 0.25rem 0 0;
-  font-size: 0.875rem;
-  color: var(--md-on-surface-variant);
-}
-
 .dashboard__grid {
   display: grid;
   /* 380px floor keeps the widest tile (five stats + a table) readable while
@@ -406,9 +384,24 @@
   border-radius: var(--radius-xs);
 }
 
+.app-header__brand-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.2;
+}
+
 .app-header__name {
   font-size: 1.125rem;
   font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app-header__updated {
+  font-size: 0.72rem;
+  color: var(--md-on-surface-variant);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
