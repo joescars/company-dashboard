@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-import { AppShell } from './components/AppShell.js';
+import { AppShell, type HeaderRefreshAction } from './components/AppShell.js';
 import { useAuth } from './hooks/useAuth.js';
 import { useConfig } from './hooks/useConfig.js';
 import { usePath } from './lib/router.js';
@@ -14,6 +14,7 @@ export function App() {
   const authState = useAuth();
   const path = usePath();
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => readThemeMode());
+  const [refreshAction, setRefreshAction] = useState<HeaderRefreshAction | null>(null);
 
   // Apply the theme choice on first paint and whenever it changes.
   useEffect(() => {
@@ -36,6 +37,7 @@ export function App() {
     themeMode,
     onToggleTheme: toggleTheme,
     onSignOut: authState.state.status === 'ready' ? authState.logout : undefined,
+    refreshAction: path === '/admin' ? null : refreshAction,
   };
 
   if (configState.status === 'loading' || authState.state.status === 'loading') {
@@ -89,7 +91,11 @@ export function App() {
 
   return (
     <AppShell {...shellProps}>
-      <Dashboard config={config} csrfToken={auth.csrfToken} />
+      <Dashboard
+        config={config}
+        csrfToken={auth.csrfToken}
+        onRefreshActionChange={setRefreshAction}
+      />
     </AppShell>
   );
 }

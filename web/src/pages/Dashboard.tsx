@@ -22,6 +22,7 @@ import {
   position,
   relativeTime,
 } from '../lib/format.js';
+import { type HeaderRefreshAction } from '../components/AppShell.js';
 import { SourceCard, type CardStatus } from '../components/SourceCard.js';
 import {
   AdSensePanel,
@@ -62,7 +63,15 @@ const SOURCE_ORDER: { key: SourceKey; title: string }[] = [
 
 const AUTO_REFRESH_MS = 10 * 60 * 1000;
 
-export function Dashboard({ config, csrfToken }: { config: PublicConfig; csrfToken: string }) {
+export function Dashboard({
+  config,
+  csrfToken,
+  onRefreshActionChange,
+}: {
+  config: PublicConfig;
+  csrfToken: string;
+  onRefreshActionChange?: (action: HeaderRefreshAction | null) => void;
+}) {
   const [states, setStates] = useState<Record<string, SourceState>>({});
   const [refreshingAll, setRefreshingAll] = useState(false);
   const mounted = useRef(true);
@@ -184,6 +193,21 @@ export function Dashboard({ config, csrfToken }: { config: PublicConfig; csrfTok
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabledSources.map((source) => source.key).join(',')]);
 
+  useEffect(() => {
+    if (!onRefreshActionChange) return;
+    if (enabledSources.length === 0) {
+      onRefreshActionChange(null);
+      return;
+    }
+    onRefreshActionChange({ onRefresh: refreshAll, refreshing: refreshingAll });
+  }, [enabledSources.length, onRefreshActionChange, refreshAll, refreshingAll]);
+
+  useEffect(() => {
+    return () => {
+      onRefreshActionChange?.(null);
+    };
+  }, [onRefreshActionChange]);
+
   const newestFetch = useMemo(() => {
     const stamps = Object.values(states)
       .map((state) => state.envelope?.fetchedAt)
@@ -207,16 +231,6 @@ export function Dashboard({ config, csrfToken }: { config: PublicConfig; csrfTok
             {config.siteUrl ? ` · ${hostOf(config.siteUrl)}` : ''}
           </p>
         </div>
-        {enabledSources.length > 0 ? (
-          <button
-            type="button"
-            className="md-button md-button--filled"
-            onClick={refreshAll}
-            disabled={refreshingAll}
-          >
-            {refreshingAll ? 'Refreshing…' : 'Refresh all'}
-          </button>
-        ) : null}
       </header>
 
       {summary.length > 0 ? (
