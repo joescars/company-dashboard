@@ -192,8 +192,8 @@ export function Dashboard({ config, csrfToken }: { config: PublicConfig; csrfTok
     return stamps.sort().at(-1) ?? null;
   }, [states]);
 
-  const rollup = useMemo(() => buildMonthlyRollup(states), [states]);
-  const summary = useMemo(() => buildSummary(states), [states]);
+  const monthMtd = useMemo(() => buildMonthMtd(states), [states]);
+  const summary = useMemo(() => buildSummary(states, monthMtd), [states, monthMtd]);
 
   return (
     <div className="dashboard">
@@ -219,90 +219,90 @@ export function Dashboard({ config, csrfToken }: { config: PublicConfig; csrfTok
         ) : null}
       </header>
 
-      {rollup ? (
-        <section className="rollup-bar" aria-label="Current month rollup summary">
-          <div className="rollup-bar__period">
-            <div className="rollup-bar__month-row">
-              <span className="rollup-bar__title">{rollup.monthLabel}</span>
-              <span className="rollup-bar__window">{rollup.dayLabel}</span>
-            </div>
-            <div
-              className="rollup-bar__track"
-              role="progressbar"
-              aria-label={`Month progress ${rollup.monthPct}%`}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={rollup.monthPct}
-            >
-              <div className="rollup-bar__fill" style={{ width: `${rollup.monthPct}%` }} />
-            </div>
-          </div>
-
-          <div className="rollup-bar__items">
-            {rollup.items.map((item) => (
-              <div className="rollup-bar__item" key={item.label} title={item.tooltip}>
-                <span className="rollup-bar__label">{item.label}</span>
-                <div className="rollup-bar__value-row">
-                  <span className="rollup-bar__value">{item.value}</span>
+      {summary.length > 0 ? (
+        <section className="unified-strip" aria-label="Today and current month summary">
+          <div className="unified-strip__daily">
+            {summary.map((item) => (
+              <div className="unified-strip__cell" key={item.label}>
+                <div className="unified-strip__today">
+                  {item.progress ? (
+                    <ProgressRing
+                      ratio={item.progress.ratio}
+                      label={`${item.label}: ${item.progress.text}`}
+                      text={item.progress.text}
+                      markerRatio={item.pace?.markerRatio}
+                      markerTitle={item.pace?.tooltip}
+                    />
+                  ) : null}
+                  <div className="summary-strip__body">
+                    <span className="summary-strip__label">{item.label}</span>
+                    <div className="summary-strip__value-row">
+                      <span className="summary-strip__value">{item.value}</span>
+                      {item.pace ? (
+                        <span
+                          className="pace-pill"
+                          data-direction={item.pace.direction}
+                          title={item.pace.tooltip}
+                        >
+                          {item.pace.deltaText}
+                        </span>
+                      ) : null}
+                    </div>
+                    {item.pace ? (
+                      <>
+                        <span className="summary-strip__hint" title={item.pace.tooltip}>
+                          {item.pace.yesterdayValue} same time yest.
+                        </span>
+                        <span className="summary-strip__subhint">{item.hint}</span>
+                      </>
+                    ) : (
+                      <span className="summary-strip__hint">{item.hint}</span>
+                    )}
+                  </div>
                 </div>
+
+                {item.mtd ? (
+                  <div className="unified-strip__mtd" title={item.mtd.tooltip}>
+                    <span className="unified-strip__mtd-label">{item.mtd.label}</span>
+                    <span className="unified-strip__mtd-val" data-tone={item.mtd.tone}>
+                      {item.mtd.value}
+                    </span>
+                  </div>
+                ) : null}
               </div>
             ))}
           </div>
 
-          {rollup.net ? (
-            <div className="rollup-bar__net" title={rollup.net.tooltip}>
-              <span className="rollup-bar__label">Net MTD</span>
-              <span
-                className="rollup-bar__net-value"
-                data-negative={rollup.net.negative ? 'true' : undefined}
-              >
-                {rollup.net.value}
+          <div className="unified-strip__footer">
+            <div className="unified-strip__footer-left">
+              <span className="unified-strip__month-pill">
+                {monthMtd.monthFullLabel} · Day {monthMtd.dayOfMonth} of {monthMtd.daysInMonth}
               </span>
-            </div>
-          ) : null}
-        </section>
-      ) : null}
-
-      {summary.length > 0 ? (
-        <section className="summary-strip" aria-label="Headline numbers">
-          {summary.map((item) => (
-            <div className="summary-strip__item" key={item.label}>
-              {item.progress ? (
-                <ProgressRing
-                  ratio={item.progress.ratio}
-                  label={`${item.label}: ${item.progress.text}`}
-                  text={item.progress.text}
-                  markerRatio={item.pace?.markerRatio}
-                  markerTitle={item.pace?.tooltip}
+              <div
+                className="unified-strip__mini-bar"
+                role="progressbar"
+                aria-label={`Month progress ${monthMtd.monthPct}%`}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={monthMtd.monthPct}
+              >
+                <div
+                  className="unified-strip__mini-fill"
+                  style={{ width: `${monthMtd.monthPct}%` }}
                 />
-              ) : null}
-              <div className="summary-strip__body">
-                <span className="summary-strip__label">{item.label}</span>
-                <div className="summary-strip__value-row">
-                  <span className="summary-strip__value">{item.value}</span>
-                  {item.pace ? (
-                    <span
-                      className="pace-pill"
-                      data-direction={item.pace.direction}
-                      title={item.pace.tooltip}
-                    >
-                      {item.pace.deltaText}
-                    </span>
-                  ) : null}
-                </div>
-                {item.pace ? (
-                  <>
-                    <span className="summary-strip__hint" title={item.pace.tooltip}>
-                      {item.pace.yesterdayValue} same time yest.
-                    </span>
-                    <span className="summary-strip__subhint">{item.hint}</span>
-                  </>
-                ) : (
-                  <span className="summary-strip__hint">{item.hint}</span>
-                )}
               </div>
+              <span>{monthMtd.monthPct}% through month</span>
             </div>
-          ))}
+            {monthMtd.net ? (
+              <span
+                className="unified-strip__net"
+                data-negative={monthMtd.net.negative ? 'true' : undefined}
+                title={monthMtd.net.tooltip}
+              >
+                Net MTD: {monthMtd.net.value} ({monthMtd.net.breakdown})
+              </span>
+            ) : null}
+          </div>
         </section>
       ) : null}
 
@@ -349,28 +349,38 @@ export function Dashboard({ config, csrfToken }: { config: PublicConfig; csrfTok
 
 /* --------------------------- monthly rollup --------------------------- */
 
-type RollupItem = {
+type SummaryMtd = {
   label: string;
   value: string;
+  tone?: 'good' | 'bad';
   tooltip?: string;
 };
 
-type MonthlyRollup = {
-  monthLabel: string;
-  dayLabel: string;
+type MonthMtdData = {
+  monthFullLabel: string;
+  mtdLabel: string;
+  dayOfMonth: number;
+  daysInMonth: number;
   monthPct: number;
-  items: RollupItem[];
-  net?: { value: string; negative: boolean; tooltip: string };
+  visitors?: SummaryMtd;
+  pageviews?: SummaryMtd;
+  clicks?: SummaryMtd;
+  adRevenue?: SummaryMtd;
+  aiSpend?: SummaryMtd;
+  net?: {
+    value: string;
+    breakdown: string;
+    negative: boolean;
+    tooltip: string;
+  };
 };
 
 /**
- * Current-month (MTD) ledger bar above the daily summary strip. Uses only
- * current-calendar-month data from loaded source payloads (e.g. Dec 1 – Dec 16)
- * and omits any source that isn't configured or hasn't reported MTD yet.
+ * Current-calendar-month (MTD) metrics extracted from already-loaded source
+ * payloads so each cell in the unified strip displays its aligned month-to-date
+ * total beneath the daily progress ring.
  */
-function buildMonthlyRollup(states: Record<string, SourceState>): MonthlyRollup | null {
-  const items: RollupItem[] = [];
-
+function buildMonthMtd(states: Record<string, SourceState>): MonthMtdData {
   const now = new Date();
   const year = now.getFullYear();
   const monthIndex = now.getMonth();
@@ -378,8 +388,15 @@ function buildMonthlyRollup(states: Record<string, SourceState>): MonthlyRollup 
   const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
   const monthPct = Math.max(1, Math.min(100, Math.round((dayOfMonth / daysInMonth) * 100)));
   const monthStart = `${year}-${String(monthIndex + 1).padStart(2, '0')}-01`;
-  const monthLabel = now.toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
-  const dayLabel = `Day ${dayOfMonth}/${daysInMonth}`;
+  const monthShort = now.toLocaleDateString(undefined, { month: 'short' });
+  const monthFullLabel = now.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  const mtdLabel = `${monthShort} MTD (${dayOfMonth}d)`;
+
+  let visitors: SummaryMtd | undefined;
+  let pageviews: SummaryMtd | undefined;
+  let clicks: SummaryMtd | undefined;
+  let adRevenueMtd: SummaryMtd | undefined;
+  let aiSpendMtd: SummaryMtd | undefined;
 
   const ga4 = states.ga4?.envelope?.data as Ga4Payload | null | undefined;
   const ga4Daily = ga4?.sections?.daily?.ok ? ga4.sections.daily : null;
@@ -388,59 +405,59 @@ function buildMonthlyRollup(states: Record<string, SourceState>): MonthlyRollup 
   const saDays = sa?.sections?.daily?.ok ? sa.sections.daily.days : null;
 
   if (ga4Mtd) {
-    const ga4Span = ga4Daily?.mtdPeriod ? periodSpan(ga4Daily.mtdPeriod) : `${monthLabel} MTD`;
+    const span = ga4Daily?.mtdPeriod ? periodSpan(ga4Daily.mtdPeriod) : mtdLabel;
     if (num(ga4Mtd.totalUsers) !== null) {
-      items.push({
-        label: 'Visitors',
+      visitors = {
+        label: mtdLabel,
         value: count(ga4Mtd.totalUsers),
-        tooltip: `Google Analytics 4 · ${ga4Span}`,
-      });
+        tooltip: `Google Analytics 4 · ${span}`,
+      };
     }
     if (num(ga4Mtd.screenPageViews) !== null) {
-      items.push({
-        label: 'Page views',
+      pageviews = {
+        label: mtdLabel,
         value: count(ga4Mtd.screenPageViews),
-        tooltip: `Google Analytics 4 · ${ga4Span}`,
-      });
+        tooltip: `Google Analytics 4 · ${span}`,
+      };
     }
   } else if (saDays && saDays.length > 0) {
     const mtdDays = saDays.filter((day) => day.date >= monthStart);
     if (mtdDays.length > 0) {
-      const visitors = mtdDays.reduce((sum, day) => sum + (num(day.visitors) ?? 0), 0);
-      const pageviews = mtdDays.reduce((sum, day) => sum + (num(day.pageviews) ?? 0), 0);
-      items.push({
-        label: 'Visitors',
-        value: count(visitors),
-        tooltip: `Simple Analytics · ${monthLabel} MTD`,
-      });
-      items.push({
-        label: 'Page views',
-        value: count(pageviews),
-        tooltip: `Simple Analytics · ${monthLabel} MTD`,
-      });
+      const totalVisitors = mtdDays.reduce((sum, day) => sum + (num(day.visitors) ?? 0), 0);
+      const totalPageviews = mtdDays.reduce((sum, day) => sum + (num(day.pageviews) ?? 0), 0);
+      visitors = {
+        label: mtdLabel,
+        value: count(totalVisitors),
+        tooltip: `Simple Analytics · ${mtdLabel}`,
+      };
+      pageviews = {
+        label: mtdLabel,
+        value: count(totalPageviews),
+        tooltip: `Simple Analytics · ${mtdLabel}`,
+      };
     }
   }
 
   const gsc = states.searchConsole?.envelope?.data as SearchConsolePayload | null | undefined;
   if (gsc?.mtd && num(gsc.mtd.clicks) !== null) {
-    const gscSpan = periodSpan({ startDate: gsc.mtd.startDate, endDate: gsc.mtd.endDate });
-    items.push({
-      label: 'Search clicks',
+    const span = periodSpan({ startDate: gsc.mtd.startDate, endDate: gsc.mtd.endDate });
+    clicks = {
+      label: mtdLabel,
       value: count(gsc.mtd.clicks),
-      tooltip: `Search Console (${gscSpan}) · CTR ${percentFromRatio(gsc.mtd.ctr)} · avg pos ${position(gsc.mtd.position)}`,
-    });
+      tooltip: `Search Console (${span}) · CTR ${percentFromRatio(gsc.mtd.ctr)} · avg pos ${position(gsc.mtd.position)}`,
+    };
   }
 
   const ads = states.adsense?.envelope?.data as AdSensePayload | null | undefined;
   const adsMtd = ads?.sections?.mtd?.ok ? ads.sections.mtd : null;
   const adsDaily = ads?.sections?.daily?.ok ? ads.sections.daily : null;
   const adsSummary = ads?.sections?.summary?.ok ? ads.sections.summary : null;
-  let adRevenue: number | null = null;
+  let adRevenueNum: number | null = null;
   let adCurrency: string | null = null;
   let adTooltip: string | undefined;
 
   if (adsMtd && num(adsMtd.estimatedEarnings) !== null) {
-    adRevenue = num(adsMtd.estimatedEarnings);
+    adRevenueNum = num(adsMtd.estimatedEarnings);
     adCurrency = adsMtd.currency ?? (adsSummary?.currency ?? null);
     const span = periodSpan({ startDate: adsMtd.startDate, endDate: adsMtd.endDate });
     adTooltip =
@@ -452,18 +469,18 @@ function buildMonthlyRollup(states: Record<string, SourceState>): MonthlyRollup 
       (row) => typeof row.date === 'string' && row.date >= monthStart,
     );
     if (rows.length > 0) {
-      adRevenue = rows.reduce((sum, row) => sum + (num(row.estimatedEarnings) ?? 0), 0);
+      adRevenueNum = rows.reduce((sum, row) => sum + (num(row.estimatedEarnings) ?? 0), 0);
       adCurrency = adsDaily.currency ?? adsSummary?.currency ?? null;
-      adTooltip = `AdSense · ${monthLabel} MTD`;
+      adTooltip = `AdSense · ${mtdLabel}`;
     }
   }
 
-  if (adRevenue !== null) {
-    items.push({
-      label: 'Ad revenue',
-      value: money(adRevenue, adCurrency),
+  if (adRevenueNum !== null) {
+    adRevenueMtd = {
+      label: mtdLabel,
+      value: money(adRevenueNum, adCurrency),
       tooltip: adTooltip,
-    });
+    };
   }
 
   const azure = states.azure?.envelope?.data as AzurePayload | null | undefined;
@@ -472,7 +489,6 @@ function buildMonthlyRollup(states: Record<string, SourceState>): MonthlyRollup 
   const orKey = or?.sections?.key?.ok ? or.sections.key : null;
   const orActivity = or?.sections?.activity?.ok ? or.sections.activity : null;
 
-  // Azure Cost Management already queries timeframe: 'MonthToDate'.
   const azureTotal = azureCost ? num(azureCost.total) : null;
   const orDailyRows = orActivity?.daily ?? orActivity?.points ?? null;
   const orMtdFromActivity =
@@ -482,39 +498,52 @@ function buildMonthlyRollup(states: Record<string, SourceState>): MonthlyRollup 
           .reduce((sum, row) => sum + (num(row.usage) ?? 0), 0)
       : null;
   const orTotal = orMtdFromActivity ?? num(orKey?.usageMonthly);
-  const aiSpend = azureTotal !== null || orTotal !== null ? (azureTotal ?? 0) + (orTotal ?? 0) : null;
+  const aiSpendNum =
+    azureTotal !== null || orTotal !== null ? (azureTotal ?? 0) + (orTotal ?? 0) : null;
   const spendCurrency = azureCost?.currency ?? adCurrency ?? 'USD';
 
-  if (aiSpend !== null) {
+  let net: MonthMtdData['net'];
+  if (adRevenueNum !== null && aiSpendNum !== null) {
+    const netValue = adRevenueNum - aiSpendNum;
+    const currency = adCurrency ?? spendCurrency;
+    const formattedNet = `${netValue >= 0 ? '+' : ''}${money(netValue, currency)}`;
+    const revStr = money(adRevenueNum, currency);
+    const aiStr = money(aiSpendNum, currency);
+    net = {
+      value: formattedNet,
+      breakdown: `Ad rev ${revStr} − AI ${aiStr}`,
+      negative: netValue < 0,
+      tooltip: `${monthFullLabel} MTD: Ad revenue (${revStr}) minus AI spend (${aiStr})`,
+    };
+    aiSpendMtd = {
+      label: 'Net MTD (rev − AI)',
+      value: formattedNet,
+      tone: netValue >= 0 ? 'good' : 'bad',
+      tooltip: net.tooltip,
+    };
+  } else if (aiSpendNum !== null) {
     const parts = [
       azureTotal !== null ? `Azure MTD ${money(azureTotal, spendCurrency)}` : null,
       orTotal !== null ? `OpenRouter MTD ${money(orTotal, 'USD')}` : null,
     ].filter(Boolean);
-    items.push({
-      label: 'AI spend',
-      value: money(aiSpend, spendCurrency),
+    aiSpendMtd = {
+      label: mtdLabel,
+      value: money(aiSpendNum, spendCurrency),
       tooltip: parts.join(' + '),
-    });
-  }
-
-  if (items.length === 0) return null;
-
-  let net: MonthlyRollup['net'];
-  if (adRevenue !== null && aiSpend !== null) {
-    const netValue = adRevenue - aiSpend;
-    const currency = adCurrency ?? spendCurrency;
-    net = {
-      value: `${netValue >= 0 ? '+' : ''}${money(netValue, currency)}`,
-      negative: netValue < 0,
-      tooltip: `${monthLabel} MTD: Ad revenue (${money(adRevenue, currency)}) minus AI spend (${money(aiSpend, currency)})`,
     };
   }
 
   return {
-    monthLabel,
-    dayLabel,
+    monthFullLabel,
+    mtdLabel,
+    dayOfMonth,
+    daysInMonth,
     monthPct,
-    items,
+    visitors,
+    pageviews,
+    clicks,
+    adRevenue: adRevenueMtd,
+    aiSpend: aiSpendMtd,
     net,
   };
 }
@@ -535,6 +564,7 @@ type SummaryItem = {
   hint: string;
   progress?: { ratio: number; text: string };
   pace?: SummaryPace;
+  mtd?: SummaryMtd;
 };
 
 function progressOf(current: number | null | undefined, previous: number | null | undefined) {
@@ -663,7 +693,7 @@ function ProgressRing({
  * on the page — it never triggers a fetch, and a source that has no data is
  * simply absent rather than showing a zero that implies "no traffic".
  */
-function buildSummary(states: Record<string, SourceState>): SummaryItem[] {
+function buildSummary(states: Record<string, SourceState>, monthMtd: MonthMtdData): SummaryItem[] {
   const items: SummaryItem[] = [];
 
   const ga4 = states.ga4?.envelope?.data as Ga4Payload | null | undefined;
@@ -689,6 +719,7 @@ function buildSummary(states: Record<string, SourceState>): SummaryItem[] {
         count,
         ga4Prev?.fetchedAt,
       ),
+      mtd: monthMtd.visitors,
     });
     items.push({
       label: 'Page views today',
@@ -707,6 +738,7 @@ function buildSummary(states: Record<string, SourceState>): SummaryItem[] {
         count,
         ga4Prev?.fetchedAt,
       ),
+      mtd: monthMtd.pageviews,
     });
   } else if (ga4?.sections?.totals?.ok) {
     items.push({
@@ -746,6 +778,7 @@ function buildSummary(states: Record<string, SourceState>): SummaryItem[] {
       hint: pace ? `${yesterdayClicks} full yesterday` : `Yesterday: ${yesterdayClicks}`,
       progress: progressOf(gsc.daily.today?.clicks, gsc.daily.yesterday?.clicks),
       pace,
+      mtd: monthMtd.clicks,
     });
   } else if (gsc?.daily?.latest) {
     items.push({
@@ -798,6 +831,7 @@ function buildSummary(states: Record<string, SourceState>): SummaryItem[] {
         adsDaily.yesterday?.estimatedEarnings,
       ),
       pace,
+      mtd: monthMtd.adRevenue,
     });
   } else if (adsSummary?.ok && adsSummary.estimatedEarnings !== undefined) {
     items.push({
@@ -824,6 +858,7 @@ function buildSummary(states: Record<string, SourceState>): SummaryItem[] {
       label: 'AI spend',
       value: money(total, currency ?? 'USD'),
       hint: parts.join(' + '),
+      mtd: monthMtd.aiSpend,
     });
   }
 
