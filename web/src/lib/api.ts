@@ -163,9 +163,13 @@ export interface OpenRouterPayload {
     }>;
     credits?: Section<{ totalCredits: number | null; totalUsage: number | null; remaining: number | null }>;
     activity?: Section<{
-      points: { date: string; requests: number; usage: number }[];
+      windowDays?: number;
+      usage?: number;
+      requests?: number;
       daily?: { date: string; requests: number; usage: number }[];
-      totals: { requests: number; usage: number };
+      models?: { model: string; requests: number; usage: number }[];
+      points?: { date: string; requests: number; usage: number }[];
+      totals?: { requests: number; usage: number };
     }>;
   };
   errors: Record<string, string> | null;

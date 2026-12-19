@@ -39,10 +39,10 @@ export function AzurePanel({ payload }: { payload: AzurePayload }) {
 
   const resourceMetrics =
     metrics?.ok
-      ? metrics.resources
+      ? (metrics.resources ?? [])
           .filter((resource) => resource.ok)
           .flatMap((resource) =>
-            resource.metrics.map((metric) => ({
+            (resource.metrics ?? []).map((metric) => ({
               resource: shortResource(resource.resourceId),
               metric: metric.name,
               average: metric.average === null ? '—' : count(metric.average),
@@ -85,7 +85,9 @@ export function AzurePanel({ payload }: { payload: AzurePayload }) {
         />
       ) : null}
 
-      {metrics && !metrics.ok ? sectionFailure('Azure Monitor', metrics.error) : null}
+      {metrics && !metrics.ok
+        ? sectionFailure('Azure Monitor', metrics.error ?? payload.errors?.metrics ?? 'metric query failed')
+        : null}
 
       {payload.errors
         ? Object.entries(payload.errors)
@@ -106,6 +108,8 @@ export function OpenRouterPanel({ payload }: { payload: OpenRouterPayload }) {
   const credits = payload.sections?.credits;
   const key = payload.sections?.key;
   const activity = payload.sections?.activity;
+  const activityRequests = activity?.ok ? (activity.requests ?? activity.totals?.requests ?? null) : null;
+  const activitySeries = activity?.ok ? (activity.daily ?? activity.points ?? []) : [];
 
   return (
     <>
@@ -121,13 +125,13 @@ export function OpenRouterPanel({ payload }: { payload: OpenRouterPayload }) {
         />
         <Stat
           label="Requests (window)"
-          value={activity?.ok ? count(activity.totals.requests) : '—'}
+          value={activity?.ok ? count(activityRequests) : '—'}
         />
       </div>
 
-      {activity?.ok ? (
+      {activitySeries.length > 0 ? (
         <Sparkline
-          values={activity.points.map((point) => point.usage)}
+          values={activitySeries.map((point) => point.usage)}
           label="Daily OpenRouter spend"
         />
       ) : null}
