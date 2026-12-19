@@ -188,7 +188,10 @@ export async function fetchSearchConsole(
   const period = periodFor(days, stamp, tz);
   const dailyPeriod = periodFor(DAILY_LOOKBACK_DAYS, stamp, tz);
   const monthStart = monthStartIso(stamp, tz);
-  const dailyStartDate = monthStart < dailyPeriod.startDate ? monthStart : dailyPeriod.startDate;
+  const dailyStartDate = [period.startDate, dailyPeriod.startDate, monthStart].sort()[0];
+  const dailySpanDays =
+    Math.round((Date.parse(period.endDate) - Date.parse(dailyStartDate)) / 86400000) + 1;
+  const dailyRowLimit = Math.max(31, dailySpanDays);
 
   try {
     const token = await getAccessToken(SCOPE, { fetchImpl });
@@ -208,6 +211,7 @@ export async function fetchSearchConsole(
     const queryBody = {
       startDate: period.startDate,
       endDate: period.endDate,
+      dataState: 'all',
       rowLimit: ROW_LIMIT,
     };
 
@@ -228,14 +232,21 @@ export async function fetchSearchConsole(
       token,
       {
         startDate: dailyStartDate,
-        endDate: dailyPeriod.endDate,
+        endDate: period.endDate,
         dimensions: DATE_DIMENSIONS,
         dataState: 'all',
-        rowLimit: 31,
+        rowLimit: dailyRowLimit,
       },
       fetchImpl,
     );
     const daily = shapeDaily(byDate.rows, stamp, tz);
+    // Compute 28d totals from site-wide daily rows rather than `byQuery.rows`:
+    // GSC omits anonymized/long-tail queries from `dimensions: ['query']` and
+    // caps them at `ROW_LIMIT`, which drastically undercounts site totals.
+    const periodRows = daily.rows.filter(
+      (row) => row.date >= period.startDate && row.date <= period.endDate,
+    );
+    const totals = sumTotals(periodRows);
     const mtdRows = daily.rows.filter((row) => row.date >= monthStart);
     const mtd = {
       startDate: monthStart,
@@ -274,7 +285,7 @@ export async function fetchSearchConsole(
         todayQueries: mapRows(byTodayQuery.rows),
         yesterdayQueries: mapRows(byYesterdayQuery.rows),
         pages: mapRows(byPage.rows),
-        totals: sumTotals(byQuery.rows),
+        totals,
         mtd,
         daily,
         period,

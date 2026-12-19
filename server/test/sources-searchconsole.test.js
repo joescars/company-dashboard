@@ -83,8 +83,8 @@ function signIn({ email = 'admin@example.com', csrf = 'test-csrf-token' } = {}) 
   return { sid, csrf, cookie: cookieHeader(sid) };
 }
 
-/** A stub fetch that answers the token endpoint and the two GSC queries. */
-function makeGscFetch({ siteEntries = [{ siteUrl: SITE_URL }] } = {}) {
+/** A stub fetch that answers the token endpoint and the GSC queries. */
+function makeGscFetch({ siteEntries = [{ siteUrl: SITE_URL }], dateRows } = {}) {
   const calls = [];
   const impl = async (url, options = {}) => {
     calls.push({ url: String(url), options });
@@ -98,6 +98,17 @@ function makeGscFetch({ siteEntries = [{ siteUrl: SITE_URL }] } = {}) {
     if (String(url).includes('/searchAnalytics/query')) {
       const body = JSON.parse(options.body);
       const dimension = body.dimensions?.[0];
+      if (dimension === 'date') {
+        const rows = dateRows ?? [
+          { keys: [body.startDate], clicks: 120, impressions: 2000, ctr: 0.06, position: 4.2 },
+          { keys: [body.endDate], clicks: 30, impressions: 1000, ctr: 0.03, position: 8.5 },
+        ];
+        return jsonResponse(200, {
+          rows: rows
+            .filter((row) => row.keys[0] >= body.startDate && row.keys[0] <= body.endDate)
+            .slice(0, body.rowLimit ?? 1000),
+        });
+      }
       if (dimension === 'query') {
         return jsonResponse(200, {
           rows: [
@@ -214,6 +225,57 @@ test('POST refresh fetches, maps the API and persists a snapshot', async () => {
   // The snapshot and health state are durable.
   assert.ok(latestSnapshot(getDb(), 'searchConsole'));
   assert.equal(getSourceState(getDb(), 'searchConsole').lastError, null);
+});
+
+test('28d totals use site-wide daily rows rather than truncated top queries', async () => {
+  const { fetchSearchConsole } = await import('../src/sources/searchConsole.js');
+  const now = new Date('2026-12-15T16:20:47.894Z');
+
+  // 28 daily rows where site-wide totals far exceed the top-query rows (as in
+  // real GSC where anonymized/long-tail queries are omitted from query rows).
+  const dateRows = Array.from({ length: 28 }, (_, idx) => {
+    const daysAgo = 27 - idx;
+    const iso = new Date(Date.UTC(2026, 11, 15 - daysAgo)).toISOString().slice(0, 10);
+    const clicks = daysAgo === 0 ? 117 : 1500;
+    const impressions = daysAgo === 0 ? 1157 : 18000;
+    return {
+      keys: [iso],
+      clicks,
+      impressions,
+      ctr: clicks / impressions,
+      position: 7.5,
+    };
+  });
+
+  const { impl, calls } = makeGscFetch({ dateRows });
+  const result = await fetchSearchConsole(SITE_URL, {
+    fetchImpl: impl,
+    now,
+    timeZone: 'UTC',
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.data.period.startDate, '2026-11-18');
+  assert.equal(result.data.period.endDate, '2026-12-15');
+
+  const expectedClicks = dateRows.reduce((sum, row) => sum + row.clicks, 0);
+  const expectedImpressions = dateRows.reduce((sum, row) => sum + row.impressions, 0);
+
+  assert.equal(result.data.totals.clicks, expectedClicks);
+  assert.equal(result.data.totals.impressions, expectedImpressions);
+  assert.ok(Math.abs(result.data.totals.ctr - expectedClicks / expectedImpressions) < 1e-9);
+  assert.ok(Math.abs(result.data.totals.position - 7.5) < 1e-9);
+  assert.ok(result.data.totals.clicks > result.data.daily.yesterday.clicks);
+  assert.ok(result.data.totals.clicks > result.data.mtd.clicks);
+
+  const dateCall = calls
+    .filter((call) => call.url.includes('/searchAnalytics/query'))
+    .map((call) => JSON.parse(call.options.body))
+    .find((body) => body.dimensions?.[0] === 'date');
+  assert.equal(dateCall.startDate, '2026-11-18');
+  assert.equal(dateCall.endDate, '2026-12-15');
+  assert.equal(dateCall.dataState, 'all');
+  assert.ok(dateCall.rowLimit >= 28);
 });
 
 test('POST refresh is rejected without a CSRF token', async () => {
