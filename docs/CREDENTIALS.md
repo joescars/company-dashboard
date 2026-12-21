@@ -21,7 +21,8 @@ broken page — it is a hidden tile.
 8. [Simple Analytics](#8-simple-analytics)
 9. [Azure — Foundry / Cost Management](#9-azure--foundry--cost-management)
 10. [OpenRouter](#10-openrouter)
-11. [Troubleshooting](#troubleshooting)
+11. [Cloudflare (Edge traffic, WAF, Workers & Pages)](#11-cloudflare)
+12. [Troubleshooting](#troubleshooting)
 
 ---
 
@@ -92,9 +93,10 @@ credentials and IDs are present, and stays hidden otherwise.
 | Simple Analytics | `SIMPLE_ANALYTICS_API_KEY` + `SIMPLE_ANALYTICS_SITE` |
 | Azure | `AZURE_TENANT_ID` + `AZURE_CLIENT_ID` + `AZURE_CLIENT_SECRET` + `AZURE_SUBSCRIPTION_ID` + `AZURE_RESOURCE_IDS` |
 | OpenRouter | `OPENROUTER_API_KEY` |
+| Cloudflare | `CLOUDFLARE_API_TOKEN` + (`CLOUDFLARE_ZONE_ID` and/or `CLOUDFLARE_ACCOUNT_ID`) |
 
 Optional override: `SOURCES_ENABLED` takes an explicit comma-separated list using the keys
-`azure`, `openrouter`, `searchConsole`, `ga4`, `adsense`, `simpleAnalytics`. Note it can only
+`azure`, `openrouter`, `searchConsole`, `ga4`, `adsense`, `simpleAnalytics`, `cloudflare`. Note it can only
 *narrow* the list — naming a source there that has no credentials will not turn it on.
 
 ---
@@ -327,6 +329,44 @@ have a normal key, leave this blank and the per-key usage sections still work.
 
 > The two keys are not interchangeable, and the management key is not a substitute for the
 > inference key — set `OPENROUTER_API_KEY` either way.
+
+---
+
+## 11. Cloudflare
+
+Surfaces up to four sections from Cloudflare: **Edge HTTP/CDN traffic** (28-day and daily
+requests, cache hit rate, bandwidth, 4xx/5xx errors, threats), **WAF** (24h firewall events by
+action and rule source), **Workers** (7-day invocations, errors, and per-script p99 CPU time),
+and **Pages** (latest deployment status, branch, and timestamp).
+
+### Create a least-privilege API token
+
+1. Sign in to the [Cloudflare dashboard](https://dash.cloudflare.com/) and open **My Profile →
+   API Tokens → Create Token → Create Custom Token**.
+2. Grant only the **Read** permissions for the sections you want:
+   - `Zone` → `Analytics` → **Read** (for Edge traffic and WAF)
+   - `Account` → `Account Analytics` → **Read** (for Workers)
+   - `Account` → `Cloudflare Pages` → **Read** (for Pages)
+3. Scope **Account Resources** and **Zone Resources** to the specific account/zone you want to
+   monitor, then create the token and copy it once.
+
+### Find your Zone ID and/or Account ID
+
+- Open your domain in the Cloudflare dashboard — both **Zone ID** and **Account ID** appear in
+  the **API** card on the right-hand side of the **Overview** page.
+- You can configure **Zone ID only** (traffic + WAF), **Account ID only** (Workers + Pages), or
+  **both**. Unconfigured sections are omitted cleanly.
+
+```sh
+CLOUDFLARE_API_TOKEN=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+CLOUDFLARE_ZONE_ID=0123456789abcdef0123456789abcdef
+CLOUDFLARE_ACCOUNT_ID=fedcba9876543210fedcba9876543210
+# Optional: restrict Pages to specific project names (comma-separated)
+# CLOUDFLARE_PAGES_PROJECTS=marketing-site,docs
+```
+
+> If your token omits a scope (or your Cloudflare plan does not include a dataset such as WAF
+> adaptive events), only that section shows an error — the remaining sections continue to render.
 
 ---
 

@@ -25,6 +25,21 @@ export function count(value: unknown): string {
   return n.toLocaleString(undefined, { maximumFractionDigits: 0 });
 }
 
+/** Binary byte size: 0 B · 512 KB · 14.2 MB · 1.8 GB · 2.1 TB */
+export function bytes(value: unknown): string {
+  const n = num(value);
+  if (n === null) return DASH;
+  const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+  let scaled = n;
+  let idx = 0;
+  while (Math.abs(scaled) >= 1024 && idx < units.length - 1) {
+    scaled /= 1024;
+    idx += 1;
+  }
+  if (idx === 0) return `${Math.round(scaled)} B`;
+  return `${trim(scaled, 1)} ${units[idx]}`;
+}
+
 /** Money. Falls back to a plain number when no currency code is known. */
 export function money(value: unknown, currency?: string | null): string {
   const n = num(value);

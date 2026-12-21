@@ -3,12 +3,14 @@ import { useState } from 'react';
 import type {
   AdSensePayload,
   AzurePayload,
+  CloudflarePayload,
   Ga4Payload,
   OpenRouterPayload,
   SearchConsolePayload,
   SimpleAnalyticsPayload,
 } from '../lib/api.js';
 import {
+  bytes,
   count,
   duration,
   money,
@@ -16,6 +18,7 @@ import {
   percent,
   percentFromRatio,
   position,
+  relativeTime,
 } from '../lib/format.js';
 import { DataTable, SectionError, Sparkline, Stat } from './SourceCard.js';
 
@@ -559,6 +562,201 @@ export function SimpleAnalyticsPanel({ payload }: { payload: SimpleAnalyticsPayl
 
       {summary && !summary.ok ? sectionFailure('Summary', summary.error) : null}
       {daily && !daily.ok ? sectionFailure('Daily trend', daily.error) : null}
+    </>
+  );
+}
+
+/* ----------------------------- Cloudflare ---------------------------- */
+
+type CloudflareTrafficWindow = 'today' | 'yesterday' | '28d';
+
+export function CloudflarePanel({ payload }: { payload: CloudflarePayload }) {
+  const [windowKey, setWindowKey] = useState<CloudflareTrafficWindow>('today');
+  const traffic = payload.sections?.traffic;
+  const waf = payload.sections?.waf;
+  const workers = payload.sections?.workers;
+  const pages = payload.sections?.pages;
+
+  const activeTraffic = traffic?.ok
+    ? windowKey === 'today'
+      ? traffic.today
+      : windowKey === 'yesterday'
+        ? traffic.yesterday
+        : traffic.totals
+    : null;
+
+  const wafRows = waf?.ok
+    ? [
+        ...waf.byAction.slice(0, 5).map((entry) => ({
+          kind: 'Action',
+          label: entry.action,
+          events: count(entry.count),
+        })),
+        ...waf.bySource.slice(0, 5).map((entry) => ({
+          kind: 'Source',
+          label: entry.source,
+          events: count(entry.count),
+        })),
+      ]
+    : [];
+
+  return (
+    <>
+      {traffic?.ok ? (
+        <>
+          <div className="query-toggle" role="tablist" aria-label="Edge traffic range">
+            {(
+              [
+                { key: 'today', label: 'Today' },
+                { key: 'yesterday', label: 'Yesterday' },
+                { key: '28d', label: '28d' },
+              ] as const
+            ).map((option) => (
+              <button
+                key={option.key}
+                type="button"
+                role="tab"
+                aria-selected={windowKey === option.key}
+                className="query-toggle__btn"
+                data-active={windowKey === option.key ? 'true' : undefined}
+                onClick={() => setWindowKey(option.key)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="stat-row">
+            <Stat
+              label="Requests"
+              value={activeTraffic ? count(activeTraffic.requests) : '—'}
+              hint={
+                windowKey === 'today' && traffic.yesterday
+                  ? deltaHint(traffic.today?.requests ?? null, traffic.yesterday.requests)
+                  : windowKey === '28d'
+                    ? 'Last 28 days'
+                    : undefined
+              }
+            />
+            <Stat
+              label="Cache hit"
+              value={activeTraffic ? percentFromRatio(activeTraffic.cacheHitRatio) : '—'}
+              hint={activeTraffic ? `${count(activeTraffic.cachedRequests)} cached` : undefined}
+            />
+            <Stat
+              label="Bandwidth"
+              value={activeTraffic ? bytes(activeTraffic.bytes) : '—'}
+            />
+            <Stat
+              label="4xx / 5xx"
+              value={
+                activeTraffic
+                  ? `${count(activeTraffic.errors4xx)} / ${count(activeTraffic.errors5xx)}`
+                  : '—'
+              }
+            />
+            <Stat
+              label="Threats"
+              value={activeTraffic ? count(activeTraffic.threats) : '—'}
+            />
+          </div>
+
+          {traffic.daily.length > 0 ? (
+            <Sparkline
+              values={traffic.daily.map((day) => day.requests)}
+              label="Daily Cloudflare requests"
+            />
+          ) : null}
+        </>
+      ) : null}
+
+      {traffic && !traffic.ok ? sectionFailure('Edge traffic', traffic.error) : null}
+
+      {waf?.ok ? (
+        <>
+          <div className="stat-row">
+            <Stat
+              label={`WAF events (${waf.windowHours}h)`}
+              value={count(waf.totalEvents)}
+              hint={
+                waf.totalEvents === 0
+                  ? 'No firewall events in window'
+                  : waf.byAction[0]
+                    ? `Top action: ${waf.byAction[0].action}`
+                    : undefined
+              }
+            />
+          </div>
+          {waf.totalEvents > 0 ? (
+            <DataTable
+              columns={[
+                { key: 'kind', label: 'Type' },
+                { key: 'label', label: 'Action / Source' },
+                { key: 'events', label: 'Events', align: 'end' },
+              ]}
+              rows={wafRows.map((row) => ({
+                kind: row.kind,
+                label: <code className="mono-clip">{row.label}</code>,
+                events: row.events,
+              }))}
+            />
+          ) : null}
+        </>
+      ) : null}
+
+      {waf && !waf.ok ? sectionFailure('WAF', waf.error) : null}
+
+      {workers?.ok ? (
+        <>
+          <div className="stat-row">
+            <Stat
+              label={`Worker requests (${workers.windowDays}d)`}
+              value={count(workers.totals.requests)}
+            />
+            <Stat label="Worker errors" value={count(workers.totals.errors)} />
+            <Stat label="Error rate" value={percentFromRatio(workers.totals.errorRate)} />
+          </div>
+          <DataTable
+            columns={[
+              { key: 'script', label: 'Script' },
+              { key: 'requests', label: 'Requests', align: 'end' },
+              { key: 'errors', label: 'Errors', align: 'end' },
+              { key: 'cpu', label: 'p99 CPU', align: 'end' },
+            ]}
+            rows={workers.scripts.map((script) => ({
+              script: <code className="mono-clip">{script.scriptName}</code>,
+              requests: count(script.requests),
+              errors: count(script.errors),
+              cpu: script.cpuTimeP99Ms !== null ? `${script.cpuTimeP99Ms.toFixed(1)} ms` : '—',
+            }))}
+            emptyLabel="No Worker invocations in the last 7 days."
+          />
+        </>
+      ) : null}
+
+      {workers && !workers.ok ? sectionFailure('Workers', workers.error) : null}
+
+      {pages?.ok ? (
+        <DataTable
+          columns={[
+            { key: 'project', label: 'Pages project' },
+            { key: 'status', label: 'Status' },
+            { key: 'branch', label: 'Branch' },
+            { key: 'deployed', label: 'Deployed', align: 'end' },
+          ]}
+          rows={pages.projects.map((project) => ({
+            project: <code className="mono-clip">{project.name}</code>,
+            status: project.latestDeployment?.status ?? '—',
+            branch: project.latestDeployment?.branch ?? project.productionBranch ?? '—',
+            deployed: project.latestDeployment?.createdAt
+              ? relativeTime(project.latestDeployment.createdAt)
+              : '—',
+          }))}
+          emptyLabel="No Cloudflare Pages projects found."
+        />
+      ) : null}
+
+      {pages && !pages.ok ? sectionFailure('Pages', pages.error) : null}
     </>
   );
 }

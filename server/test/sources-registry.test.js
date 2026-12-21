@@ -104,6 +104,13 @@ const NEW_SOURCES = [
     credentialEnv: 'SIMPLE_ANALYTICS_API_KEY',
     disabledHint: 'Simple Analytics is not enabled',
   },
+  {
+    key: 'cloudflare',
+    label: 'Cloudflare',
+    identifierEnv: { CLOUDFLARE_ZONE_ID: 'zone-123' },
+    credentialEnv: 'CLOUDFLARE_API_TOKEN',
+    disabledHint: 'Cloudflare is not enabled',
+  },
 ];
 
 // Clear every credential these tests care about so results do not depend on a
@@ -114,6 +121,10 @@ const NEUTRAL = {
   ADSENSE_ACCOUNT_ID: undefined,
   SIMPLE_ANALYTICS_SITE: undefined,
   SIMPLE_ANALYTICS_API_KEY: undefined,
+  CLOUDFLARE_API_TOKEN: undefined,
+  CLOUDFLARE_ZONE_ID: undefined,
+  CLOUDFLARE_ACCOUNT_ID: undefined,
+  CLOUDFLARE_PAGES_PROJECTS: undefined,
 };
 
 for (const source of NEW_SOURCES) {

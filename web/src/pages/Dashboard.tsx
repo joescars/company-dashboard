@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   type AdSensePayload,
   type AzurePayload,
+  type CloudflarePayload,
   type Ga4Payload,
   type OpenRouterPayload,
   type PublicConfig,
@@ -27,6 +28,7 @@ import { SourceCard, type CardStatus } from '../components/SourceCard.js';
 import {
   AdSensePanel,
   AzurePanel,
+  CloudflarePanel,
   Ga4Panel,
   OpenRouterPanel,
   SearchConsolePanel,
@@ -59,6 +61,7 @@ const SOURCE_ORDER: { key: SourceKey; title: string }[] = [
   { key: 'azure', title: 'AI spend (Azure)' },
   { key: 'openrouter', title: 'AI spend (OpenRouter)' },
   { key: 'simpleAnalytics', title: 'Simple Analytics' },
+  { key: 'cloudflare', title: 'Cloudflare' },
 ];
 
 const AUTO_REFRESH_MS = 10 * 60 * 1000;
@@ -956,6 +959,8 @@ function subtitleFor(key: SourceKey): string {
       return 'OpenRouter credits and usage';
     case 'simpleAnalytics':
       return 'Simple Analytics';
+    case 'cloudflare':
+      return 'Edge traffic, WAF, Workers & Pages';
     default:
       return '';
   }
@@ -980,6 +985,8 @@ function renderPanel(key: SourceKey, payload: unknown) {
       return <OpenRouterPanel payload={payload as OpenRouterPayload} />;
     case 'simpleAnalytics':
       return <SimpleAnalyticsPanel payload={payload as SimpleAnalyticsPayload} />;
+    case 'cloudflare':
+      return <CloudflarePanel payload={payload as CloudflarePayload} />;
     default:
       return null;
   }

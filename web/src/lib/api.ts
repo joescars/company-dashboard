@@ -5,7 +5,8 @@ export type SourceKey =
   | 'searchConsole'
   | 'ga4'
   | 'adsense'
-  | 'simpleAnalytics';
+  | 'simpleAnalytics'
+  | 'cloudflare';
 
 export interface PublicConfig {
   companyName: string;
@@ -312,6 +313,80 @@ export interface SimpleAnalyticsPayload {
   errors: Record<string, string> | null;
 }
 
+export interface CloudflareTrafficBucket {
+  requests: number;
+  cachedRequests: number;
+  cacheHitRatio: number;
+  bytes: number;
+  cachedBytes: number;
+  uniques: number;
+  pageViews: number;
+  threats: number;
+  errors4xx: number;
+  errors5xx: number;
+}
+
+export interface CloudflarePayload {
+  ok: boolean;
+  fetchedAt: string;
+  sections: {
+    traffic?: Section<{
+      totals: CloudflareTrafficBucket;
+      today: CloudflareTrafficBucket | null;
+      yesterday: CloudflareTrafficBucket | null;
+      daily: {
+        date: string;
+        requests: number;
+        cachedRequests: number;
+        bytes: number;
+        threats: number;
+        uniques: number;
+      }[];
+    }>;
+    waf?: Section<{
+      windowHours: number;
+      totalEvents: number;
+      byAction: { action: string; count: number }[];
+      bySource: { source: string; count: number }[];
+    }>;
+    workers?: Section<{
+      windowDays: number;
+      totals: {
+        requests: number;
+        errors: number;
+        errorRate: number;
+        subrequests: number;
+      };
+      scripts: {
+        scriptName: string;
+        requests: number;
+        errors: number;
+        errorRate: number;
+        subrequests: number;
+        cpuTimeP99Ms: number | null;
+      }[];
+      daily: { date: string; requests: number; errors: number }[];
+    }>;
+    pages?: Section<{
+      totalProjects: number;
+      projects: {
+        name: string;
+        subdomain: string | null;
+        productionBranch: string | null;
+        latestDeployment: {
+          id: string;
+          environment: string | null;
+          status: string | null;
+          branch: string | null;
+          commitHash: string | null;
+          createdAt: string | null;
+        } | null;
+      }[];
+    }>;
+  };
+  errors: Record<string, string> | null;
+}
+
 export interface SourcePayloadMap {
   azure: AzurePayload;
   openrouter: OpenRouterPayload;
@@ -319,6 +394,7 @@ export interface SourcePayloadMap {
   ga4: Ga4Payload;
   adsense: AdSensePayload;
   simpleAnalytics: SimpleAnalyticsPayload;
+  cloudflare: CloudflarePayload;
 }
 
 export async function fetchSource<K extends SourceKey>(

@@ -229,6 +229,32 @@ export const ENV_GROUPS = [
     ],
   },
   {
+    id: 'cloudflare',
+    label: 'Cloudflare',
+    variables: [
+      {
+        name: 'CLOUDFLARE_API_TOKEN',
+        description: 'Scoped read-only Cloudflare API token (Zone Analytics, Account Analytics, and/or Pages Read).',
+        live: false,
+      },
+      {
+        name: 'CLOUDFLARE_ZONE_ID',
+        description: 'Cloudflare Zone ID; enables Edge HTTP/CDN traffic and WAF sections.',
+        live: false,
+      },
+      {
+        name: 'CLOUDFLARE_ACCOUNT_ID',
+        description: 'Cloudflare Account ID; enables Workers and Pages sections.',
+        live: false,
+      },
+      {
+        name: 'CLOUDFLARE_PAGES_PROJECTS',
+        description: 'Optional comma-separated Pages project names to include (defaults to up to 10 most recently deployed).',
+        live: false,
+      },
+    ],
+  },
+  {
     id: 'advanced',
     label: 'Advanced',
     variables: [

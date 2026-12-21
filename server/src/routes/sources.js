@@ -10,6 +10,7 @@ import {
 import { requireAuth } from '../middleware/auth.js';
 import { adsenseConfigFromApp, fetchAdSense } from '../sources/adsense.js';
 import { azureConfigFromApp, fetchAzure } from '../sources/azure.js';
+import { cloudflareConfigFromApp, fetchCloudflare } from '../sources/cloudflare.js';
 import { fetchGa4, ga4ConfigFromApp } from '../sources/ga4.js';
 import { fetchOpenRouter, openRouterConfigFromApp } from '../sources/openrouter.js';
 import { fetchSearchConsole } from '../sources/searchConsole.js';
@@ -80,6 +81,12 @@ const SOURCES = {
     isEnabled: (config) => Boolean(config?.sources?.simpleAnalytics?.enabled),
     buildFetcherConfig: (config, env) => simpleAnalyticsConfigFromApp(config, env),
     fetch: fetchSimpleAnalytics,
+  },
+  cloudflare: {
+    label: 'Cloudflare',
+    isEnabled: (config) => Boolean(config?.sources?.cloudflare?.enabled),
+    buildFetcherConfig: (config, env) => cloudflareConfigFromApp(config, env),
+    fetch: fetchCloudflare,
   },
 };
 
