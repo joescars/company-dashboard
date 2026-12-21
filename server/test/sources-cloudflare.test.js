@@ -1,0 +1,391 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  cloudflareConfigFromApp,
+  fetchCloudflare,
+  shapePages,
+  shapeTraffic,
+  shapeWaf,
+  shapeWorkers,
+  SOURCE_KEY,
+} from '../src/sources/cloudflare.js';
+
+const FIXED_NOW = () => new Date('2026-07-15T12:00:00.000Z');
+
+function jsonResponse(body, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+  };
+}
+
+const SAMPLE_TRAFFIC_GROUPS = [
+  {
+    dimensions: { date: '2026-07-14' },
+    sum: {
+      requests: 1000,
+      bytes: 5_000_000,
+      cachedRequests: 750,
+      cachedBytes: 4_000_000,
+      threats: 3,
+      pageViews: 400,
+      responseStatusMap: [
+        { edgeResponseStatus: 200, requests: 950 },
+        { edgeResponseStatus: 404, requests: 40 },
+        { edgeResponseStatus: 502, requests: 10 },
+      ],
+    },
+    uniq: { uniques: 250 },
+  },
+  {
+    dimensions: { date: '2026-07-15' },
+    sum: {
+      requests: 2000,
+      bytes: 10_000_000,
+      cachedRequests: 1600,
+      cachedBytes: 8_500_000,
+      threats: 5,
+      pageViews: 850,
+      responseStatusMap: [
+        { edgeResponseStatus: 200, requests: 1940 },
+        { edgeResponseStatus: 403, requests: 45 },
+        { edgeResponseStatus: 429, requests: 10 },
+        { edgeResponseStatus: 500, requests: 5 },
+      ],
+    },
+    uniq: { uniques: 500 },
+  },
+];
+
+const SAMPLE_WAF_GROUPS = [
+  { count: 120, dimensions: { action: 'block', source: 'firewallManaged' } },
+  { count: 45, dimensions: { action: 'managed_challenge', source: 'firewallCustom' } },
+  { count: 30, dimensions: { action: 'block', source: 'rateLimit' } },
+];
+
+const SAMPLE_WORKERS_GROUPS = [
+  {
+    dimensions: { date: '2026-07-14', scriptName: 'api-edge' },
+    sum: { requests: 5000, errors: 10, subrequests: 1200 },
+    quantiles: { cpuTimeP50: 800, cpuTimeP99: 4200 },
+  },
+  {
+    dimensions: { date: '2026-07-15', scriptName: 'api-edge' },
+    sum: { requests: 7000, errors: 14, subrequests: 1800 },
+    quantiles: { cpuTimeP50: 900, cpuTimeP99: 6500 },
+  },
+  {
+    dimensions: { date: '2026-07-15', scriptName: 'img-proxy' },
+    sum: { requests: 2000, errors: 0, subrequests: 2000 },
+    quantiles: { cpuTimeP50: 500, cpuTimeP99: 1500 },
+  },
+];
+
+const SAMPLE_PAGES_PROJECTS = [
+  {
+    name: 'marketing-site',
+    subdomain: 'marketing-site.pages.dev',
+    production_branch: 'main',
+    latest_deployment: {
+      id: 'dep-1',
+      environment: 'production',
+      created_on: '2026-07-15T10:00:00.000Z',
+      latest_stage: { status: 'success' },
+      deployment_trigger: { metadata: { branch: 'main', commit_hash: 'abc1234' } },
+    },
+  },
+  {
+    name: 'docs',
+    subdomain: 'docs.pages.dev',
+    production_branch: 'main',
+    latest_deployment: {
+      id: 'dep-2',
+      environment: 'production',
+      created_on: '2026-07-14T08:00:00.000Z',
+      latest_stage: { status: 'failure' },
+      deployment_trigger: { metadata: { branch: 'main', commit_hash: 'def5678' } },
+    },
+  },
+];
+
+function makeHappyFetch({ onRequest } = {}) {
+  return async (url, init) => {
+    onRequest?.(url, init);
+    if (url.endsWith('/graphql')) {
+      const parsed = JSON.parse(init.body);
+      if (parsed.query.includes('httpRequests1dGroups')) {
+        return jsonResponse({
+          data: { viewer: { zones: [{ httpRequests1dGroups: SAMPLE_TRAFFIC_GROUPS }] } },
+        });
+      }
+      if (parsed.query.includes('firewallEventsAdaptiveGroups')) {
+        return jsonResponse({
+          data: { viewer: { zones: [{ firewallEventsAdaptiveGroups: SAMPLE_WAF_GROUPS }] } },
+        });
+      }
+      if (parsed.query.includes('workersInvocationsAdaptive')) {
+        return jsonResponse({
+          data: {
+            viewer: { accounts: [{ workersInvocationsAdaptive: SAMPLE_WORKERS_GROUPS }] },
+          },
+        });
+      }
+    }
+    if (url.includes('/pages/projects')) {
+      return jsonResponse({ success: true, errors: [], result: SAMPLE_PAGES_PROJECTS });
+    }
+    return jsonResponse({ error: 'unexpected url' }, 404);
+  };
+}
+
+test('SOURCE_KEY is cloudflare', () => {
+  assert.equal(SOURCE_KEY, 'cloudflare');
+});
+
+test('happy path across all 4 sections (traffic, waf, workers, pages)', async () => {
+  const requests = [];
+  const result = await fetchCloudflare(
+    {
+      apiToken: 'cf-token-test',
+      zoneId: 'zone-123',
+      accountId: 'acct-456',
+      timeZone: 'UTC',
+    },
+    {
+      fetchImpl: makeHappyFetch({ onRequest: (url, init) => requests.push({ url, init }) }),
+      now: FIXED_NOW,
+    },
+  );
+
+  assert.equal(result.ok, true);
+  assert.equal(result.fetchedAt, '2026-07-15T12:00:00.000Z');
+  assert.equal(result.errors, null);
+  assert.equal(requests.length, 4);
+  for (const req of requests) {
+    assert.equal(req.init.headers.Authorization, 'Bearer cf-token-test');
+    assert.equal(req.init.headers.Accept, 'application/json');
+  }
+
+  // Traffic
+  assert.equal(result.sections.traffic.ok, true);
+  assert.equal(result.sections.traffic.totals.requests, 3000);
+  assert.equal(result.sections.traffic.totals.cachedRequests, 2350);
+  assert.equal(result.sections.traffic.totals.errors4xx, 95);
+  assert.equal(result.sections.traffic.totals.errors5xx, 15);
+  assert.equal(result.sections.traffic.today.requests, 2000);
+  assert.equal(result.sections.traffic.today.cacheHitRatio, 0.8);
+  assert.equal(result.sections.traffic.yesterday.requests, 1000);
+  assert.equal(result.sections.traffic.daily.length, 2);
+  assert.equal(result.sections.traffic.daily[0].date, '2026-07-14');
+
+  // WAF
+  assert.equal(result.sections.waf.ok, true);
+  assert.equal(result.sections.waf.windowHours, 24);
+  assert.equal(result.sections.waf.totalEvents, 195);
+  assert.deepEqual(result.sections.waf.byAction, [
+    { action: 'block', count: 150 },
+    { action: 'managed_challenge', count: 45 },
+  ]);
+  assert.equal(result.sections.waf.bySource[0].source, 'firewallManaged');
+  assert.equal(result.sections.waf.bySource[0].count, 120);
+
+  // Workers
+  assert.equal(result.sections.workers.ok, true);
+  assert.equal(result.sections.workers.windowDays, 7);
+  assert.equal(result.sections.workers.totals.requests, 14000);
+  assert.equal(result.sections.workers.totals.errors, 24);
+  assert.equal(result.sections.workers.totals.subrequests, 5000);
+  assert.equal(result.sections.workers.scripts.length, 2);
+  assert.equal(result.sections.workers.scripts[0].scriptName, 'api-edge');
+  assert.equal(result.sections.workers.scripts[0].requests, 12000);
+  assert.equal(result.sections.workers.scripts[0].cpuTimeP99Ms, 6.5);
+  assert.equal(result.sections.workers.scripts[1].cpuTimeP99Ms, 1.5);
+  assert.equal(result.sections.workers.daily.length, 2);
+
+  // Pages
+  assert.equal(result.sections.pages.ok, true);
+  assert.equal(result.sections.pages.totalProjects, 2);
+  assert.equal(result.sections.pages.projects[0].name, 'marketing-site');
+  assert.equal(result.sections.pages.projects[0].latestDeployment.status, 'success');
+  assert.equal(result.sections.pages.projects[1].name, 'docs');
+  assert.equal(result.sections.pages.projects[1].latestDeployment.status, 'failure');
+});
+
+test('zone-only config omits workers and pages', async () => {
+  const result = await fetchCloudflare(
+    { apiToken: 'cf-token', zoneId: 'zone-123' },
+    { fetchImpl: makeHappyFetch(), now: FIXED_NOW },
+  );
+
+  assert.equal(result.ok, true);
+  assert.equal(result.sections.traffic.ok, true);
+  assert.equal(result.sections.waf.ok, true);
+  assert.equal('workers' in result.sections, false);
+  assert.equal('pages' in result.sections, false);
+});
+
+test('account-only config omits traffic and waf', async () => {
+  const result = await fetchCloudflare(
+    { apiToken: 'cf-token', accountId: 'acct-456' },
+    { fetchImpl: makeHappyFetch(), now: FIXED_NOW },
+  );
+
+  assert.equal(result.ok, true);
+  assert.equal(result.sections.workers.ok, true);
+  assert.equal(result.sections.pages.ok, true);
+  assert.equal('traffic' in result.sections, false);
+  assert.equal('waf' in result.sections, false);
+});
+
+test('partial failure: GraphQL permission error on waf degrades only waf', async () => {
+  const baseFetch = makeHappyFetch();
+  const fetchImpl = async (url, init) => {
+    if (url.endsWith('/graphql') && JSON.parse(init.body).query.includes('firewallEventsAdaptiveGroups')) {
+      return jsonResponse({
+        data: null,
+        errors: [{ message: 'does not have permission to access firewallEventsAdaptiveGroups' }],
+      });
+    }
+    return baseFetch(url, init);
+  };
+
+  const result = await fetchCloudflare(
+    { apiToken: 'cf-token', zoneId: 'zone-123', accountId: 'acct-456' },
+    { fetchImpl, now: FIXED_NOW },
+  );
+
+  assert.equal(result.ok, true);
+  assert.equal(result.sections.traffic.ok, true);
+  assert.equal(result.sections.workers.ok, true);
+  assert.equal(result.sections.pages.ok, true);
+  assert.equal(result.sections.waf.ok, false);
+  assert.match(result.sections.waf.error, /permission/i);
+  assert.ok(result.errors?.waf);
+  assert.equal(Object.keys(result.errors).length, 1);
+});
+
+test('total failure: HTTP 401 or network error returns ok: false without throwing', async () => {
+  const httpFail = await fetchCloudflare(
+    { apiToken: 'bad-token', zoneId: 'zone-123' },
+    {
+      fetchImpl: async () => jsonResponse({ errors: [{ message: 'Invalid access token' }] }, 401),
+      now: FIXED_NOW,
+    },
+  );
+
+  assert.equal(httpFail.ok, false);
+  assert.equal(httpFail.sections.traffic.ok, false);
+  assert.match(httpFail.sections.traffic.error, /HTTP 401/);
+  assert.match(httpFail.sections.traffic.error, /Invalid access token/);
+  assert.equal(httpFail.sections.waf.ok, false);
+  assert.ok(httpFail.errors?.traffic);
+  assert.ok(httpFail.errors?.waf);
+
+  const networkFail = await fetchCloudflare(
+    { apiToken: 'cf-token', accountId: 'acct-456' },
+    {
+      fetchImpl: async () => {
+        throw new Error('ECONNREFUSED');
+      },
+      now: FIXED_NOW,
+    },
+  );
+
+  assert.equal(networkFail.ok, false);
+  assert.equal(networkFail.sections.workers.ok, false);
+  assert.match(networkFail.sections.workers.error, /ECONNREFUSED/);
+  assert.equal(networkFail.sections.pages.ok, false);
+});
+
+test('missing required config throws a clear config error', async () => {
+  await assert.rejects(
+    () => fetchCloudflare({ zoneId: 'zone-123' }, { fetchImpl: makeHappyFetch() }),
+    /apiToken/,
+  );
+
+  await assert.rejects(
+    () => fetchCloudflare({ apiToken: 'cf-token' }, { fetchImpl: makeHappyFetch() }),
+    /zoneId or accountId/,
+  );
+});
+
+test('CLOUDFLARE_PAGES_PROJECTS filters case-insensitively and default caps at 10', async () => {
+  const manyProjects = Array.from({ length: 12 }, (_, idx) => ({
+    name: `Project-${idx + 1}`,
+    subdomain: `project-${idx + 1}.pages.dev`,
+    production_branch: 'main',
+    latest_deployment: {
+      id: `dep-${idx + 1}`,
+      environment: 'production',
+      created_on: new Date(Date.UTC(2026, 6, idx + 1)).toISOString(),
+      latest_stage: { status: 'success' },
+      deployment_trigger: { metadata: { branch: 'main', commit_hash: `hash${idx}` } },
+    },
+  }));
+
+  const capped = shapePages(manyProjects);
+  assert.equal(capped.totalProjects, 12);
+  assert.equal(capped.projects.length, 10);
+  assert.equal(capped.projects[0].name, 'Project-12', 'most recently deployed first');
+
+  const filtered = shapePages(manyProjects, { filterProjects: ['project-2', 'PROJECT-5'] });
+  assert.equal(filtered.totalProjects, 2);
+  assert.deepEqual(
+    filtered.projects.map((p) => p.name),
+    ['Project-5', 'Project-2'],
+  );
+
+  const viaFetch = await fetchCloudflare(
+    { apiToken: 'cf-token', accountId: 'acct-456', pagesProjects: ['DOCS'] },
+    { fetchImpl: makeHappyFetch(), now: FIXED_NOW },
+  );
+  assert.equal(viaFetch.sections.pages.ok, true);
+  assert.equal(viaFetch.sections.pages.totalProjects, 1);
+  assert.equal(viaFetch.sections.pages.projects[0].name, 'docs');
+});
+
+test('pure shaping helpers handle empty inputs cleanly', () => {
+  const emptyTraffic = shapeTraffic([], { todayDate: '2026-07-15', yesterdayDate: '2026-07-14' });
+  assert.equal(emptyTraffic.totals.requests, 0);
+  assert.equal(emptyTraffic.totals.cacheHitRatio, 0);
+  assert.equal(emptyTraffic.today, null);
+  assert.equal(emptyTraffic.yesterday, null);
+  assert.deepEqual(emptyTraffic.daily, []);
+
+  const emptyWaf = shapeWaf([]);
+  assert.equal(emptyWaf.totalEvents, 0);
+  assert.deepEqual(emptyWaf.byAction, []);
+  assert.deepEqual(emptyWaf.bySource, []);
+
+  const emptyWorkers = shapeWorkers([]);
+  assert.equal(emptyWorkers.totals.requests, 0);
+  assert.equal(emptyWorkers.totals.errorRate, 0);
+  assert.deepEqual(emptyWorkers.scripts, []);
+  assert.deepEqual(emptyWorkers.daily, []);
+});
+
+test('cloudflareConfigFromApp reads env credentials and appConfig fallbacks', () => {
+  const cfg = cloudflareConfigFromApp(
+    {
+      timeZone: 'America/New_York',
+      sources: {
+        cloudflare: {
+          config: { zoneId: 'z-from-app', accountId: null, pagesProjects: ['site-a'] },
+        },
+      },
+    },
+    {
+      CLOUDFLARE_API_TOKEN: 'tok-1',
+      CLOUDFLARE_ACCOUNT_ID: 'acct-from-env',
+      CLOUDFLARE_PAGES_PROJECTS: 'site-b, site-c',
+    },
+  );
+
+  assert.equal(cfg.apiToken, 'tok-1');
+  assert.equal(cfg.zoneId, 'z-from-app');
+  assert.equal(cfg.accountId, 'acct-from-env');
+  assert.deepEqual(cfg.pagesProjects, ['site-b', 'site-c']);
+  assert.equal(cfg.timeZone, 'America/New_York');
+});

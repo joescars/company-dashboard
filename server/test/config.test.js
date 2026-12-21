@@ -10,6 +10,7 @@ const KEYS = [
   'AZURE_SUBSCRIPTION_ID', 'AZURE_RESOURCE_IDS', 'OPENROUTER_API_KEY',
   'OPENROUTER_MANAGEMENT_KEY', 'GSC_SITE_URL', 'GA4_PROPERTY_ID', 'ADSENSE_ACCOUNT_ID',
   'SIMPLE_ANALYTICS_SITE', 'SIMPLE_ANALYTICS_API_KEY', 'GOOGLE_SERVICE_ACCOUNT_JSON_BASE64',
+  'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ZONE_ID', 'CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_PAGES_PROJECTS',
 ];
 
 function withEnv(vars, fn) {
@@ -132,6 +133,59 @@ test('publicConfig exposes no identifiers or secrets', () => {
       assert.ok(!serialized.includes('sub-secret-ish'), 'subscription id must not leak');
       assert.ok(!serialized.includes('res-a'), 'resource ids must not leak');
       assert.equal('config' in safe.sources.azure, false);
+    },
+  );
+});
+
+test('cloudflare enables with token + zone or token + account, and stays disabled otherwise', () => {
+  withEnv({ CLOUDFLARE_API_TOKEN: 'cf-tok', CLOUDFLARE_ZONE_ID: 'zone-1' }, () => {
+    const config = loadConfig();
+    assert.equal(config.sources.cloudflare.enabled, true);
+    assert.equal(config.sources.cloudflare.config.zoneId, 'zone-1');
+    assert.equal(config.sources.cloudflare.config.accountId, null);
+  });
+
+  withEnv(
+    {
+      CLOUDFLARE_API_TOKEN: 'cf-tok',
+      CLOUDFLARE_ACCOUNT_ID: 'acct-1',
+      CLOUDFLARE_PAGES_PROJECTS: 'docs, blog',
+    },
+    () => {
+      const config = loadConfig();
+      assert.equal(config.sources.cloudflare.enabled, true);
+      assert.equal(config.sources.cloudflare.config.accountId, 'acct-1');
+      assert.deepEqual(config.sources.cloudflare.config.pagesProjects, ['docs', 'blog']);
+    },
+  );
+
+  withEnv({ CLOUDFLARE_API_TOKEN: 'cf-tok' }, () => {
+    const config = loadConfig();
+    assert.equal(config.sources.cloudflare.enabled, false, 'token alone must stay disabled');
+  });
+
+  withEnv({ CLOUDFLARE_ZONE_ID: 'zone-1', CLOUDFLARE_ACCOUNT_ID: 'acct-1' }, () => {
+    const config = loadConfig();
+    assert.equal(config.sources.cloudflare.enabled, false, 'identifiers alone must stay disabled');
+  });
+});
+
+test('publicConfig does not leak cloudflare token, zone ID, or account ID', () => {
+  withEnv(
+    {
+      CLOUDFLARE_API_TOKEN: 'cf-secret-token',
+      CLOUDFLARE_ZONE_ID: 'cf-zone-secret-id',
+      CLOUDFLARE_ACCOUNT_ID: 'cf-acct-secret-id',
+    },
+    () => {
+      const config = loadConfig();
+      const safe = publicConfig(config);
+      const serialized = JSON.stringify(safe);
+      assert.equal(safe.sources.cloudflare.enabled, true);
+      assert.ok(!serialized.includes('cf-secret-token'));
+      assert.ok(!serialized.includes('cf-zone-secret-id'));
+      assert.ok(!serialized.includes('cf-acct-secret-id'));
+      assert.equal('config' in safe.sources.cloudflare, false);
     },
   );
 });

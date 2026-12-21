@@ -13,7 +13,15 @@
 import { resolveTimeZone } from './time.js';
 
 /** Source keys used throughout the app. */
-export const SOURCES = ['azure', 'openrouter', 'searchConsole', 'ga4', 'adsense', 'simpleAnalytics'];
+export const SOURCES = [
+  'azure',
+  'openrouter',
+  'searchConsole',
+  'ga4',
+  'adsense',
+  'simpleAnalytics',
+  'cloudflare',
+];
 
 /** Treat empty / whitespace-only env values as "unset". */
 function envStr(name) {
@@ -72,6 +80,12 @@ function idsFor(key, env) {
       return { accountId: env.ADSENSE_ACCOUNT_ID ?? null };
     case 'simpleAnalytics':
       return { site: env.SIMPLE_ANALYTICS_SITE ?? null };
+    case 'cloudflare':
+      return {
+        zoneId: env.CLOUDFLARE_ZONE_ID ?? null,
+        accountId: env.CLOUDFLARE_ACCOUNT_ID ?? null,
+        pagesProjects: envList('CLOUDFLARE_PAGES_PROJECTS') ?? [],
+      };
     default:
       return {};
   }
@@ -96,6 +110,8 @@ function checkCredentials(key, env) {
     }
     case 'simpleAnalytics':
       return Boolean(env.SIMPLE_ANALYTICS_API_KEY);
+    case 'cloudflare':
+      return Boolean(env.CLOUDFLARE_API_TOKEN);
     default:
       return false;
   }
@@ -117,6 +133,8 @@ function hasRequiredIdentifiers(key, identifiers) {
       return Boolean(identifiers.accountId);
     case 'simpleAnalytics':
       return Boolean(identifiers.site);
+    case 'cloudflare':
+      return Boolean(identifiers.zoneId || identifiers.accountId);
     default:
       return false;
   }
@@ -150,6 +168,10 @@ export function loadConfig() {
     SIMPLE_ANALYTICS_SITE: envStr('SIMPLE_ANALYTICS_SITE'),
     SIMPLE_ANALYTICS_API_KEY: envStr('SIMPLE_ANALYTICS_API_KEY'),
     GOOGLE_SERVICE_ACCOUNT_JSON_BASE64: envStr('GOOGLE_SERVICE_ACCOUNT_JSON_BASE64'),
+    CLOUDFLARE_API_TOKEN: envStr('CLOUDFLARE_API_TOKEN'),
+    CLOUDFLARE_ZONE_ID: envStr('CLOUDFLARE_ZONE_ID'),
+    CLOUDFLARE_ACCOUNT_ID: envStr('CLOUDFLARE_ACCOUNT_ID'),
+    CLOUDFLARE_PAGES_PROJECTS: envStr('CLOUDFLARE_PAGES_PROJECTS'),
   };
 
   return {

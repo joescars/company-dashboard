@@ -18,6 +18,7 @@ Node install, no build step, no source checkout.
 | Ad revenue | **Google AdSense** |
 | AI spend | **Azure (Foundry / Cost Management)** |
 | AI spend | **OpenRouter** |
+| Edge, security & serverless | **Cloudflare (Edge traffic, WAF, Workers & Pages)** |
 
 Every source is **optional**. An instance enables only the sources it has credentials for;
 the others are simply not shown. A company that runs no ads has no AdSense tile.
@@ -109,6 +110,7 @@ credential (where to click, what the IDs look like, and what permissions to gran
 | Simple Analytics | `SIMPLE_ANALYTICS_API_KEY` + `SIMPLE_ANALYTICS_SITE` |
 | Azure | Service principal + `AZURE_SUBSCRIPTION_ID` + `AZURE_RESOURCE_IDS` |
 | OpenRouter | `OPENROUTER_API_KEY` (management key optional) |
+| Cloudflare | `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ZONE_ID` and/or `CLOUDFLARE_ACCOUNT_ID` (`CLOUDFLARE_PAGES_PROJECTS` optional) |
 
 Plus, always: `SESSION_SECRET` (generate with `openssl rand -hex 32`).
 
