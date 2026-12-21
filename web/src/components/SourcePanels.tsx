@@ -574,6 +574,7 @@ export function CloudflarePanel({ payload }: { payload: CloudflarePayload }) {
   const [windowKey, setWindowKey] = useState<CloudflareTrafficWindow>('today');
   const traffic = payload.sections?.traffic;
   const waf = payload.sections?.waf;
+  const webAnalytics = payload.sections?.webAnalytics;
   const workers = payload.sections?.workers;
   const pages = payload.sections?.pages;
 
@@ -584,6 +585,16 @@ export function CloudflarePanel({ payload }: { payload: CloudflarePayload }) {
         ? traffic.yesterday
         : traffic.totals
     : null;
+
+  const activeWebAnalytics = webAnalytics?.ok
+    ? windowKey === 'today'
+      ? webAnalytics.today
+      : windowKey === 'yesterday'
+        ? webAnalytics.yesterday
+        : webAnalytics.totals
+    : null;
+
+  const showWindowToggle = Boolean(traffic?.ok || webAnalytics?.ok);
 
   const wafRows = waf?.ok
     ? [
@@ -602,30 +613,32 @@ export function CloudflarePanel({ payload }: { payload: CloudflarePayload }) {
 
   return (
     <>
+      {showWindowToggle ? (
+        <div className="query-toggle" role="tablist" aria-label="Cloudflare range">
+          {(
+            [
+              { key: 'today', label: 'Today' },
+              { key: 'yesterday', label: 'Yesterday' },
+              { key: '28d', label: '28d' },
+            ] as const
+          ).map((option) => (
+            <button
+              key={option.key}
+              type="button"
+              role="tab"
+              aria-selected={windowKey === option.key}
+              className="query-toggle__btn"
+              data-active={windowKey === option.key ? 'true' : undefined}
+              onClick={() => setWindowKey(option.key)}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+
       {traffic?.ok ? (
         <>
-          <div className="query-toggle" role="tablist" aria-label="Edge traffic range">
-            {(
-              [
-                { key: 'today', label: 'Today' },
-                { key: 'yesterday', label: 'Yesterday' },
-                { key: '28d', label: '28d' },
-              ] as const
-            ).map((option) => (
-              <button
-                key={option.key}
-                type="button"
-                role="tab"
-                aria-selected={windowKey === option.key}
-                className="query-toggle__btn"
-                data-active={windowKey === option.key ? 'true' : undefined}
-                onClick={() => setWindowKey(option.key)}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
-
           <div className="stat-row">
             <Stat
               label="Requests"
@@ -705,6 +718,60 @@ export function CloudflarePanel({ payload }: { payload: CloudflarePayload }) {
       ) : null}
 
       {waf && !waf.ok ? sectionFailure('WAF', waf.error) : null}
+
+      {webAnalytics?.ok ? (
+        <>
+          <div className="stat-row">
+            <Stat
+              label="Visits"
+              value={activeWebAnalytics ? count(activeWebAnalytics.visits) : '—'}
+              hint={
+                windowKey === 'today' && webAnalytics.yesterday
+                  ? deltaHint(webAnalytics.today?.visits ?? null, webAnalytics.yesterday.visits)
+                  : windowKey === '28d'
+                    ? webAnalytics.hosts.length > 0
+                      ? `${webAnalytics.hosts.join(', ')} · ${webAnalytics.windowDays}d`
+                      : `Last ${webAnalytics.windowDays} days`
+                    : undefined
+              }
+            />
+            <Stat
+              label="Page loads"
+              value={activeWebAnalytics ? count(activeWebAnalytics.pageViews) : '—'}
+              hint={
+                windowKey === 'today' && webAnalytics.yesterday
+                  ? deltaHint(webAnalytics.today?.pageViews ?? null, webAnalytics.yesterday.pageViews)
+                  : undefined
+              }
+            />
+          </div>
+
+          {webAnalytics.daily.length > 0 ? (
+            <Sparkline
+              values={webAnalytics.daily.map((day) => day.visits)}
+              label="Daily Cloudflare visits"
+            />
+          ) : null}
+
+          <DataTable
+            columns={[
+              { key: 'host', label: `Referrer (${webAnalytics.windowDays}d)` },
+              { key: 'visits', label: 'Visits', align: 'end' },
+              { key: 'pageViews', label: 'Page loads', align: 'end' },
+            ]}
+            rows={webAnalytics.referrers.map((ref) => ({
+              host: <code className="mono-clip">{ref.host}</code>,
+              visits: count(ref.visits),
+              pageViews: count(ref.pageViews),
+            }))}
+            emptyLabel="No Web Analytics referrers recorded."
+          />
+        </>
+      ) : null}
+
+      {webAnalytics && !webAnalytics.ok
+        ? sectionFailure('Web Analytics', webAnalytics.error)
+        : null}
 
       {workers?.ok ? (
         <>

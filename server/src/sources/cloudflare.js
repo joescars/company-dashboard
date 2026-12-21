@@ -1,12 +1,13 @@
 /**
- * Cloudflare source: Edge HTTP/CDN traffic, WAF events, Workers invocations,
- * and Pages deployments.
+ * Cloudflare source: Edge HTTP/CDN traffic, WAF events, Web Analytics (RUM),
+ * Workers invocations, and Pages deployments.
  *
- * Four independently optional sections driven by which identifiers are set:
- *   - `traffic` (CLOUDFLARE_ZONE_ID)    — Zone GraphQL httpRequests1dGroups (28d)
- *   - `waf`     (CLOUDFLARE_ZONE_ID)    — Zone GraphQL firewallEventsAdaptiveGroups (24h)
- *   - `workers` (CLOUDFLARE_ACCOUNT_ID) — Account GraphQL workersInvocationsAdaptive (7d)
- *   - `pages`   (CLOUDFLARE_ACCOUNT_ID) — Account REST GET /pages/projects
+ * Five independently optional sections driven by which identifiers are set:
+ *   - `traffic`      (CLOUDFLARE_ZONE_ID)    — Zone GraphQL httpRequests1dGroups (28d)
+ *   - `waf`          (CLOUDFLARE_ZONE_ID)    — Zone GraphQL firewallEventsAdaptiveGroups (24h)
+ *   - `webAnalytics` (CLOUDFLARE_ACCOUNT_ID) — Account GraphQL rumPageloadEventsAdaptiveGroups (28d)
+ *   - `workers`      (CLOUDFLARE_ACCOUNT_ID) — Account GraphQL workersInvocationsAdaptive (7d)
+ *   - `pages`        (CLOUDFLARE_ACCOUNT_ID) — Account REST GET /pages/projects
  *
  * All requests authenticate with `Authorization: Bearer <token>`. Nothing here
  * throws for upstream HTTP, GraphQL, or network errors: each configured section
@@ -22,9 +23,11 @@ const GRAPHQL_ENDPOINT = 'https://api.cloudflare.com/client/v4/graphql';
 const REST_BASE = 'https://api.cloudflare.com/client/v4';
 
 const TRAFFIC_LOOKBACK_DAYS = 28;
+const WEB_ANALYTICS_LOOKBACK_DAYS = 28;
 const WAF_LOOKBACK_HOURS = 24;
 const WORKERS_LOOKBACK_DAYS = 7;
 const MAX_WAF_SOURCES = 8;
+const MAX_WEB_ANALYTICS_REFERRERS = 10;
 const MAX_WORKER_SCRIPTS = 10;
 const MAX_PAGES_PROJECTS = 10;
 
@@ -81,6 +84,56 @@ const WORKERS_QUERY = `query AccountWorkers($accountTag: string!, $since: Time!,
   }
 }`;
 
+const WEB_ANALYTICS_QUERY_BY_HOSTS = `query AccountWebAnalyticsByHosts($accountTag: string!, $since: Time!, $until: Time!, $hosts: [string!]) {
+  viewer {
+    accounts(filter: { accountTag: $accountTag }) {
+      daily: rumPageloadEventsAdaptiveGroups(
+        limit: 35
+        orderBy: [date_ASC]
+        filter: { datetime_geq: $since, datetime_leq: $until, requestHost_in: $hosts }
+      ) {
+        count
+        sum { visits }
+        dimensions { date }
+      }
+      referrers: rumPageloadEventsAdaptiveGroups(
+        limit: 25
+        orderBy: [sum_visits_DESC]
+        filter: { datetime_geq: $since, datetime_leq: $until, requestHost_in: $hosts }
+      ) {
+        count
+        sum { visits }
+        dimensions { refererHost }
+      }
+    }
+  }
+}`;
+
+const WEB_ANALYTICS_QUERY_ALL = `query AccountWebAnalytics($accountTag: string!, $since: Time!, $until: Time!) {
+  viewer {
+    accounts(filter: { accountTag: $accountTag }) {
+      daily: rumPageloadEventsAdaptiveGroups(
+        limit: 35
+        orderBy: [date_ASC]
+        filter: { datetime_geq: $since, datetime_leq: $until }
+      ) {
+        count
+        sum { visits }
+        dimensions { date }
+      }
+      referrers: rumPageloadEventsAdaptiveGroups(
+        limit: 25
+        orderBy: [sum_visits_DESC]
+        filter: { datetime_geq: $since, datetime_leq: $until }
+      ) {
+        count
+        sum { visits }
+        dimensions { refererHost }
+      }
+    }
+  }
+}`;
+
 function num(value) {
   if (value === null || value === undefined || value === '') return null;
   const n = Number(value);
@@ -106,6 +159,16 @@ function normalizeProjectList(value) {
     .split(',')
     .map((entry) => entry.trim())
     .filter(Boolean);
+}
+
+function hostFromUrl(value) {
+  const cleaned = cleanStr(value);
+  if (!cleaned) return null;
+  try {
+    return new URL(cleaned).hostname.toLowerCase() || null;
+  } catch {
+    return null;
+  }
 }
 
 /** Extract a short upstream error message from a Cloudflare response body. */
@@ -459,6 +522,71 @@ export function shapeWorkers(input, { windowDays = WORKERS_LOOKBACK_DAYS } = {})
 }
 
 /**
+ * Shape Cloudflare Web Analytics (RUM) daily & referrer groups into
+ * `{ windowDays, hosts, totals, today, yesterday, daily, referrers }`.
+ */
+export function shapeWebAnalytics(
+  input,
+  { todayDate, yesterdayDate, hosts = [], windowDays = WEB_ANALYTICS_LOOKBACK_DAYS } = {},
+) {
+  const account = input?.viewer?.accounts?.[0] ?? input ?? {};
+  const rawDaily = Array.isArray(account?.daily) ? account.daily : [];
+  const rawReferrers = Array.isArray(account?.referrers) ? account.referrers : [];
+
+  const byDate = new Map();
+  let totalVisits = 0;
+  let totalPageViews = 0;
+
+  for (const group of rawDaily) {
+    const date = cleanStr(group?.dimensions?.date);
+    if (!date) continue;
+    const visits = num(group?.sum?.visits) ?? 0;
+    const pageViews = num(group?.count) ?? 0;
+    const existing = byDate.get(date) ?? { date, visits: 0, pageViews: 0 };
+    existing.visits += visits;
+    existing.pageViews += pageViews;
+    byDate.set(date, existing);
+    totalVisits += visits;
+    totalPageViews += pageViews;
+  }
+
+  const daily = [...byDate.values()].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+
+  const todayRow = todayDate ? byDate.get(todayDate) ?? null : null;
+  const yesterdayRow = yesterdayDate ? byDate.get(yesterdayDate) ?? null : null;
+
+  const byRef = new Map();
+  for (const group of rawReferrers) {
+    const visits = num(group?.sum?.visits) ?? 0;
+    const pageViews = num(group?.count) ?? 0;
+    if (visits <= 0) continue;
+    const rawHost = cleanStr(group?.dimensions?.refererHost);
+    const host = rawHost ?? '(direct)';
+    const existing = byRef.get(host) ?? { host, visits: 0, pageViews: 0 };
+    existing.visits += visits;
+    existing.pageViews += pageViews;
+    byRef.set(host, existing);
+  }
+
+  const referrers = [...byRef.values()]
+    .sort((a, b) => b.visits - a.visits || b.pageViews - a.pageViews || (a.host < b.host ? -1 : 1))
+    .slice(0, MAX_WEB_ANALYTICS_REFERRERS);
+
+  return {
+    windowDays,
+    hosts: [...hosts],
+    totals: {
+      visits: totalVisits,
+      pageViews: totalPageViews,
+    },
+    today: todayRow ? { visits: todayRow.visits, pageViews: todayRow.pageViews } : null,
+    yesterday: yesterdayRow ? { visits: yesterdayRow.visits, pageViews: yesterdayRow.pageViews } : null,
+    daily,
+    referrers,
+  };
+}
+
+/**
  * Shape Cloudflare Pages projects REST payload into `{ totalProjects, projects }`.
  */
 export function shapePages(input, { filterProjects } = {}) {
@@ -508,11 +636,12 @@ export function shapePages(input, { filterProjects } = {}) {
  * Fetch all configured Cloudflare sections in parallel.
  *
  * @param {object} config
- * @param {string} config.apiToken              required — Bearer API token
- * @param {string} [config.zoneId]              enables `traffic` and `waf`
- * @param {string} [config.accountId]           enables `workers` and `pages`
- * @param {string[]|string} [config.pagesProjects] optional Pages project allowlist
- * @param {string} [config.timeZone]            IANA time zone for traffic daily buckets
+ * @param {string} config.apiToken                     required — Bearer API token
+ * @param {string} [config.zoneId]                     enables `traffic` and `waf`
+ * @param {string} [config.accountId]                  enables `webAnalytics`, `workers`, and `pages`
+ * @param {string[]|string} [config.pagesProjects]     optional Pages project allowlist
+ * @param {string[]|string} [config.webAnalyticsHosts] optional Web Analytics requestHost filter(s)
+ * @param {string} [config.timeZone]                   IANA time zone for daily buckets
  */
 export async function fetchCloudflare(config, { fetchImpl, now = () => new Date() } = {}) {
   const apiToken = cleanStr(config?.apiToken);
@@ -530,6 +659,7 @@ export async function fetchCloudflare(config, { fetchImpl, now = () => new Date(
   const stamp = now() ?? new Date();
   const timeZone = config?.timeZone ?? resolveTimeZone();
   const pagesProjects = normalizeProjectList(config?.pagesProjects);
+  const webAnalyticsHosts = normalizeProjectList(config?.webAnalyticsHosts).map((h) => h.toLowerCase());
 
   const tasks = [];
 
@@ -566,7 +696,40 @@ export async function fetchCloudflare(config, { fetchImpl, now = () => new Date(
   }
 
   if (accountId) {
+    const { startDate: rumStartDate, endDate: rumEndDate } = trailingPeriod(
+      WEB_ANALYTICS_LOOKBACK_DAYS,
+      stamp,
+      timeZone,
+    );
+    const rumYesterdayDate = shiftIsoDate(rumEndDate, -1);
     const until = stamp.toISOString();
+    const rumSince = `${rumStartDate}T00:00:00.000Z`;
+    const rumQuery =
+      webAnalyticsHosts.length > 0 ? WEB_ANALYTICS_QUERY_BY_HOSTS : WEB_ANALYTICS_QUERY_ALL;
+    const rumVars =
+      webAnalyticsHosts.length > 0
+        ? { accountTag: accountId, since: rumSince, until, hosts: webAnalyticsHosts }
+        : { accountTag: accountId, since: rumSince, until };
+
+    tasks.push(
+      postGraphql('webAnalytics', rumQuery, rumVars, { apiToken, fetchImpl: doFetch }).then(
+        (res) => [
+          'webAnalytics',
+          res.ok
+            ? {
+                ok: true,
+                ...shapeWebAnalytics(res.data, {
+                  todayDate: rumEndDate,
+                  yesterdayDate: rumYesterdayDate,
+                  hosts: webAnalyticsHosts,
+                  windowDays: WEB_ANALYTICS_LOOKBACK_DAYS,
+                }),
+              }
+            : res,
+        ],
+      ),
+    );
+
     const since = new Date(
       stamp.getTime() - WORKERS_LOOKBACK_DAYS * 24 * 60 * 60 * 1000,
     ).toISOString();
@@ -625,11 +788,20 @@ export function cloudflareConfigFromApp(appConfig, env = process.env) {
       ? normalizeProjectList(env.CLOUDFLARE_PAGES_PROJECTS)
       : normalizeProjectList(cfConfig.pagesProjects);
 
+  const explicitHosts =
+    env.CLOUDFLARE_WEB_ANALYTICS_HOST !== undefined
+      ? normalizeProjectList(env.CLOUDFLARE_WEB_ANALYTICS_HOST)
+      : normalizeProjectList(cfConfig.webAnalyticsHosts);
+  const fallbackHost = hostFromUrl(appConfig?.siteUrl ?? env.COMPANY_SITE_URL);
+  const webAnalyticsHosts =
+    explicitHosts.length > 0 ? explicitHosts : fallbackHost ? [fallbackHost] : [];
+
   const config = {
     apiToken: cleanStr(env.CLOUDFLARE_API_TOKEN),
     zoneId: cleanStr(env.CLOUDFLARE_ZONE_ID) ?? cfConfig.zoneId ?? null,
     accountId: cleanStr(env.CLOUDFLARE_ACCOUNT_ID) ?? cfConfig.accountId ?? null,
     pagesProjects,
+    webAnalyticsHosts,
   };
 
   const timeZone = appConfig?.timeZone ?? (env.TIMEZONE || env.TZ ? resolveTimeZone(env) : null);

@@ -252,6 +252,11 @@ export const ENV_GROUPS = [
         description: 'Optional comma-separated Pages project names to include (defaults to up to 10 most recently deployed).',
         live: false,
       },
+      {
+        name: 'CLOUDFLARE_WEB_ANALYTICS_HOST',
+        description: 'Optional comma-separated hostnames to filter Cloudflare Web Analytics by (defaults to COMPANY_SITE_URL host).',
+        live: false,
+      },
     ],
   },
   {

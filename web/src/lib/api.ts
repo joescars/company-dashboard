@@ -349,6 +349,15 @@ export interface CloudflarePayload {
       byAction: { action: string; count: number }[];
       bySource: { source: string; count: number }[];
     }>;
+    webAnalytics?: Section<{
+      windowDays: number;
+      hosts: string[];
+      totals: { visits: number; pageViews: number };
+      today: { visits: number; pageViews: number } | null;
+      yesterday: { visits: number; pageViews: number } | null;
+      daily: { date: string; visits: number; pageViews: number }[];
+      referrers: { host: string; visits: number; pageViews: number }[];
+    }>;
     workers?: Section<{
       windowDays: number;
       totals: {

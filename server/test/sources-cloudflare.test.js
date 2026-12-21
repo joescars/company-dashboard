@@ -7,6 +7,7 @@ import {
   shapePages,
   shapeTraffic,
   shapeWaf,
+  shapeWebAnalytics,
   shapeWorkers,
   SOURCE_KEY,
 } from '../src/sources/cloudflare.js';
@@ -83,6 +84,18 @@ const SAMPLE_WORKERS_GROUPS = [
   },
 ];
 
+const SAMPLE_WEB_ANALYTICS_DAILY = [
+  { dimensions: { date: '2026-07-14' }, count: 1200, sum: { visits: 900 } },
+  { dimensions: { date: '2026-07-15' }, count: 2500, sum: { visits: 1800 } },
+];
+
+const SAMPLE_WEB_ANALYTICS_REFERRERS = [
+  { dimensions: { refererHost: '' }, count: 1500, sum: { visits: 1500 } },
+  { dimensions: { refererHost: 'www.google.com' }, count: 950, sum: { visits: 950 } },
+  { dimensions: { refererHost: 'example.com' }, count: 800, sum: { visits: 0 } },
+  { dimensions: { refererHost: 'www.bing.com' }, count: 250, sum: { visits: 250 } },
+];
+
 const SAMPLE_PAGES_PROJECTS = [
   {
     name: 'marketing-site',
@@ -132,6 +145,20 @@ function makeHappyFetch({ onRequest } = {}) {
           },
         });
       }
+      if (parsed.query.includes('rumPageloadEventsAdaptiveGroups')) {
+        return jsonResponse({
+          data: {
+            viewer: {
+              accounts: [
+                {
+                  daily: SAMPLE_WEB_ANALYTICS_DAILY,
+                  referrers: SAMPLE_WEB_ANALYTICS_REFERRERS,
+                },
+              ],
+            },
+          },
+        });
+      }
     }
     if (url.includes('/pages/projects')) {
       return jsonResponse({ success: true, errors: [], result: SAMPLE_PAGES_PROJECTS });
@@ -144,13 +171,14 @@ test('SOURCE_KEY is cloudflare', () => {
   assert.equal(SOURCE_KEY, 'cloudflare');
 });
 
-test('happy path across all 4 sections (traffic, waf, workers, pages)', async () => {
+test('happy path across all 5 sections (traffic, waf, webAnalytics, workers, pages)', async () => {
   const requests = [];
   const result = await fetchCloudflare(
     {
       apiToken: 'cf-token-test',
       zoneId: 'zone-123',
       accountId: 'acct-456',
+      webAnalyticsHosts: ['example.com'],
       timeZone: 'UTC',
     },
     {
@@ -162,7 +190,7 @@ test('happy path across all 4 sections (traffic, waf, workers, pages)', async ()
   assert.equal(result.ok, true);
   assert.equal(result.fetchedAt, '2026-07-15T12:00:00.000Z');
   assert.equal(result.errors, null);
-  assert.equal(requests.length, 4);
+  assert.equal(requests.length, 5);
   for (const req of requests) {
     assert.equal(req.init.headers.Authorization, 'Bearer cf-token-test');
     assert.equal(req.init.headers.Accept, 'application/json');
@@ -191,6 +219,20 @@ test('happy path across all 4 sections (traffic, waf, workers, pages)', async ()
   assert.equal(result.sections.waf.bySource[0].source, 'firewallManaged');
   assert.equal(result.sections.waf.bySource[0].count, 120);
 
+  // Web Analytics
+  assert.equal(result.sections.webAnalytics.ok, true);
+  assert.equal(result.sections.webAnalytics.windowDays, 28);
+  assert.deepEqual(result.sections.webAnalytics.hosts, ['example.com']);
+  assert.deepEqual(result.sections.webAnalytics.totals, { visits: 2700, pageViews: 3700 });
+  assert.deepEqual(result.sections.webAnalytics.today, { visits: 1800, pageViews: 2500 });
+  assert.deepEqual(result.sections.webAnalytics.yesterday, { visits: 900, pageViews: 1200 });
+  assert.equal(result.sections.webAnalytics.daily.length, 2);
+  assert.deepEqual(result.sections.webAnalytics.referrers, [
+    { host: '(direct)', visits: 1500, pageViews: 1500 },
+    { host: 'www.google.com', visits: 950, pageViews: 950 },
+    { host: 'www.bing.com', visits: 250, pageViews: 250 },
+  ]);
+
   // Workers
   assert.equal(result.sections.workers.ok, true);
   assert.equal(result.sections.workers.windowDays, 7);
@@ -213,7 +255,7 @@ test('happy path across all 4 sections (traffic, waf, workers, pages)', async ()
   assert.equal(result.sections.pages.projects[1].latestDeployment.status, 'failure');
 });
 
-test('zone-only config omits workers and pages', async () => {
+test('zone-only config omits webAnalytics, workers, and pages', async () => {
   const result = await fetchCloudflare(
     { apiToken: 'cf-token', zoneId: 'zone-123' },
     { fetchImpl: makeHappyFetch(), now: FIXED_NOW },
@@ -222,6 +264,7 @@ test('zone-only config omits workers and pages', async () => {
   assert.equal(result.ok, true);
   assert.equal(result.sections.traffic.ok, true);
   assert.equal(result.sections.waf.ok, true);
+  assert.equal('webAnalytics' in result.sections, false);
   assert.equal('workers' in result.sections, false);
   assert.equal('pages' in result.sections, false);
 });
@@ -233,6 +276,7 @@ test('account-only config omits traffic and waf', async () => {
   );
 
   assert.equal(result.ok, true);
+  assert.equal(result.sections.webAnalytics.ok, true);
   assert.equal(result.sections.workers.ok, true);
   assert.equal(result.sections.pages.ok, true);
   assert.equal('traffic' in result.sections, false);
@@ -364,11 +408,19 @@ test('pure shaping helpers handle empty inputs cleanly', () => {
   assert.equal(emptyWorkers.totals.errorRate, 0);
   assert.deepEqual(emptyWorkers.scripts, []);
   assert.deepEqual(emptyWorkers.daily, []);
+
+  const emptyWebAnalytics = shapeWebAnalytics({}, { todayDate: '2026-07-15', yesterdayDate: '2026-07-14' });
+  assert.deepEqual(emptyWebAnalytics.totals, { visits: 0, pageViews: 0 });
+  assert.equal(emptyWebAnalytics.today, null);
+  assert.equal(emptyWebAnalytics.yesterday, null);
+  assert.deepEqual(emptyWebAnalytics.daily, []);
+  assert.deepEqual(emptyWebAnalytics.referrers, []);
 });
 
 test('cloudflareConfigFromApp reads env credentials and appConfig fallbacks', () => {
   const cfg = cloudflareConfigFromApp(
     {
+      siteUrl: 'https://Example.com/path',
       timeZone: 'America/New_York',
       sources: {
         cloudflare: {
@@ -387,5 +439,16 @@ test('cloudflareConfigFromApp reads env credentials and appConfig fallbacks', ()
   assert.equal(cfg.zoneId, 'z-from-app');
   assert.equal(cfg.accountId, 'acct-from-env');
   assert.deepEqual(cfg.pagesProjects, ['site-b', 'site-c']);
+  assert.deepEqual(cfg.webAnalyticsHosts, ['example.com']);
   assert.equal(cfg.timeZone, 'America/New_York');
+
+  const explicit = cloudflareConfigFromApp(
+    { siteUrl: 'https://example.com' },
+    {
+      CLOUDFLARE_API_TOKEN: 'tok-1',
+      CLOUDFLARE_ACCOUNT_ID: 'acct-1',
+      CLOUDFLARE_WEB_ANALYTICS_HOST: 'app.example.com, docs.example.com',
+    },
+  );
+  assert.deepEqual(explicit.webAnalyticsHosts, ['app.example.com', 'docs.example.com']);
 });

@@ -85,6 +85,7 @@ function idsFor(key, env) {
         zoneId: env.CLOUDFLARE_ZONE_ID ?? null,
         accountId: env.CLOUDFLARE_ACCOUNT_ID ?? null,
         pagesProjects: envList('CLOUDFLARE_PAGES_PROJECTS') ?? [],
+        webAnalyticsHosts: envList('CLOUDFLARE_WEB_ANALYTICS_HOST') ?? [],
       };
     default:
       return {};
@@ -172,6 +173,7 @@ export function loadConfig() {
     CLOUDFLARE_ZONE_ID: envStr('CLOUDFLARE_ZONE_ID'),
     CLOUDFLARE_ACCOUNT_ID: envStr('CLOUDFLARE_ACCOUNT_ID'),
     CLOUDFLARE_PAGES_PROJECTS: envStr('CLOUDFLARE_PAGES_PROJECTS'),
+    CLOUDFLARE_WEB_ANALYTICS_HOST: envStr('CLOUDFLARE_WEB_ANALYTICS_HOST'),
   };
 
   return {

@@ -960,7 +960,7 @@ function subtitleFor(key: SourceKey): string {
     case 'simpleAnalytics':
       return 'Simple Analytics';
     case 'cloudflare':
-      return 'Edge traffic, WAF, Workers & Pages';
+      return 'Edge traffic, Web Analytics, WAF, Workers & Pages';
     default:
       return '';
   }
