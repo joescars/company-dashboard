@@ -81,7 +81,11 @@ export function AzurePanel({ payload }: { payload: AzurePayload }) {
             { key: 'average', label: 'Avg', align: 'end' },
           ]}
           rows={resourceMetrics.map((row) => ({
-            resource: <code className="mono-clip">{row.resource}</code>,
+            resource: (
+              <code className="mono-clip" title={row.resource}>
+                {row.resource}
+              </code>
+            ),
             metric: row.metric,
             average: row.average,
           }))}
@@ -380,7 +384,11 @@ export function Ga4Panel({ payload }: { payload: Ga4Payload }) {
             { key: 'sessions', label: 'Sessions', align: 'end' },
           ]}
           rows={pagesForWindow.slice(0, 5).map((page) => ({
-            page: <code className="mono-clip">{page.pagePath ?? '—'}</code>,
+            page: (
+              <code className="mono-clip" title={page.pagePath ?? undefined}>
+                {page.pagePath ?? '—'}
+              </code>
+            ),
             views: count(page.screenPageViews),
             sessions: count(page.sessions),
           }))}
@@ -398,7 +406,11 @@ export function Ga4Panel({ payload }: { payload: Ga4Payload }) {
             { key: 'users', label: 'Users', align: 'end' },
           ]}
           rows={referrersForWindow.slice(0, 5).map((referrer) => ({
-            source: <code className="mono-clip">{referrer.source ?? '—'}</code>,
+            source: (
+              <code className="mono-clip" title={referrer.source ?? undefined}>
+                {referrer.source ?? '—'}
+              </code>
+            ),
             sessions: count(referrer.sessions),
             users: count(referrer.totalUsers),
           }))}
@@ -768,7 +780,11 @@ export function CloudflarePanel({ payload }: { payload: CloudflarePayload }) {
                     { key: 'pageViews', label: 'Loads', align: 'end' },
                   ]}
                   rows={activeWebAnalyticsReferrers.slice(0, 8).map((ref) => ({
-                    host: <code className="mono-clip">{ref.host}</code>,
+                    host: (
+                      <code className="mono-clip" title={ref.host}>
+                        {ref.host}
+                      </code>
+                    ),
                     visits: count(ref.visits),
                     pageViews: count(ref.pageViews),
                   }))}
@@ -816,11 +832,15 @@ export function CloudflarePanel({ payload }: { payload: CloudflarePayload }) {
                     ]}
                     rows={wafRules.slice(0, 8).map((rule) => ({
                       rule: (
-                        <span className="mono-clip" title={rule.ruleId || rule.description}>
+                        <span className="mono-clip" title={rule.description}>
                           {rule.description}
                         </span>
                       ),
-                      action: <code className="mono-clip">{rule.action}</code>,
+                      action: (
+                        <code className="mono-clip" title={rule.action}>
+                          {rule.action}
+                        </code>
+                      ),
                       events: count(rule.count),
                     }))}
                   />
@@ -833,7 +853,11 @@ export function CloudflarePanel({ payload }: { payload: CloudflarePayload }) {
                     ]}
                     rows={wafFallbackRows.map((row) => ({
                       kind: row.kind,
-                      label: <code className="mono-clip">{row.label}</code>,
+                      label: (
+                        <code className="mono-clip" title={row.label}>
+                          {row.label}
+                        </code>
+                      ),
                       events: row.events,
                     }))}
                   />
@@ -847,7 +871,11 @@ export function CloudflarePanel({ payload }: { payload: CloudflarePayload }) {
                       { key: 'events', label: 'Events', align: 'end' },
                     ]}
                     rows={wafAsns.slice(0, 5).map((entry) => ({
-                      asn: <span className="mono-clip">{entry.asn}</span>,
+                      asn: (
+                        <span className="mono-clip" title={entry.asn}>
+                          {entry.asn}
+                        </span>
+                      ),
                       country: <code>{entry.country}</code>,
                       events: count(entry.count),
                     }))}
@@ -881,7 +909,11 @@ export function CloudflarePanel({ payload }: { payload: CloudflarePayload }) {
                       { key: 'cpu', label: 'p99 CPU', align: 'end' },
                     ]}
                     rows={workers.scripts.map((script) => ({
-                      script: <code className="mono-clip">{script.scriptName}</code>,
+                      script: (
+                        <code className="mono-clip" title={script.scriptName}>
+                          {script.scriptName}
+                        </code>
+                      ),
                       requests: count(script.requests),
                       errors: count(script.errors),
                       cpu: script.cpuTimeP99Ms !== null ? `${script.cpuTimeP99Ms.toFixed(1)} ms` : '—',
@@ -907,7 +939,11 @@ export function CloudflarePanel({ payload }: { payload: CloudflarePayload }) {
                     { key: 'deployed', label: 'Deployed', align: 'end' },
                   ]}
                   rows={pages.projects.map((project) => ({
-                    project: <code className="mono-clip">{project.name}</code>,
+                    project: (
+                      <code className="mono-clip" title={project.name}>
+                        {project.name}
+                      </code>
+                    ),
                     status: project.latestDeployment?.status ?? '—',
                     branch: project.latestDeployment?.branch ?? project.productionBranch ?? '—',
                     deployed: project.latestDeployment?.createdAt
