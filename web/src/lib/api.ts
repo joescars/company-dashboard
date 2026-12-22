@@ -447,10 +447,30 @@ export async function refreshSource<K extends SourceKey>(
   const body = (await response.json().catch(() => ({}))) as Partial<
     RefreshResult<SourcePayloadMap[K]>
   >;
-  // A 502 from our own route still carries a usable envelope (health +
-  // per-section errors), so return it rather than throwing. Any other non-2xx
-  // response (401, 403 CSRF, 500, 503, 504 proxy error) or a body missing a
-  // health object must throw so callers never overwrite state with a broken shape.
+  // A 502 from our own route carries a usable JSON envelope (health + error).
+  // However, a reverse proxy (e.g. Cloudflare / nginx) may intercept 502 and
+  // replace the body with an HTML error page, leaving `body.health` missing.
+  // In that case, read back the latest server state via GET (HTTP 200) so the
+  // UI still surfaces the real upstream error message saved by the server.
+  if (response.status === 502 && !body.health) {
+    try {
+      const latest = await fetchSource(source, signal);
+      return {
+        source,
+        ok: false,
+        saved: false,
+        fetchedAt: latest.fetchedAt,
+        snapshotId: latest.snapshot?.id ?? null,
+        health: latest.health,
+        data: latest.data,
+        sameTimeYesterday: latest.sameTimeYesterday ?? null,
+        error: 'source_fetch_failed',
+        message: latest.health.lastError ?? 'refresh failed: HTTP 502',
+      };
+    } catch {
+      throw new Error('refresh failed: HTTP 502');
+    }
+  }
   if ((!response.ok && response.status !== 502) || !body.health) {
     throw new Error(body.message ?? body.error ?? `refresh failed: HTTP ${response.status}`);
   }
