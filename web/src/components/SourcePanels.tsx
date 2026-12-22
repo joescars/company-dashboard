@@ -20,6 +20,7 @@ import {
   position,
   relativeTime,
 } from '../lib/format.js';
+import { navigate } from '../lib/router.js';
 import { DataTable, SectionError, Sparkline, Stat } from './SourceCard.js';
 
 /**
@@ -255,6 +256,16 @@ export function SearchConsolePanel({ payload }: { payload: SearchConsolePayload 
         rows={rows}
         emptyLabel={`No search queries reported for ${windowLabel}.`}
       />
+
+      <div className="panel-footer-link">
+        <button
+          type="button"
+          className="md-button md-button--text keywords-btn-sm"
+          onClick={() => navigate('/keywords')}
+        >
+          Explore all keywords →
+        </button>
+      </div>
     </>
   );
 }

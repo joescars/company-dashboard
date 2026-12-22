@@ -13,7 +13,11 @@ import { azureConfigFromApp, fetchAzure } from '../sources/azure.js';
 import { cloudflareConfigFromApp, fetchCloudflare } from '../sources/cloudflare.js';
 import { fetchGa4, ga4ConfigFromApp } from '../sources/ga4.js';
 import { fetchOpenRouter, openRouterConfigFromApp } from '../sources/openrouter.js';
-import { fetchSearchConsole } from '../sources/searchConsole.js';
+import {
+  fetchSearchConsole,
+  querySearchConsoleKeywordDetail,
+  querySearchConsoleKeywords,
+} from '../sources/searchConsole.js';
 import {
   fetchSimpleAnalytics,
   simpleAnalyticsConfigFromApp,
@@ -185,6 +189,126 @@ export function sourcesRouter(config, { fetchImpl, env = process.env, now } = {}
   const router = Router();
 
   router.use(requireAuth);
+
+  // Interactive Search Console keyword explorer endpoints. Registered before
+  // `/:source` so they are never shadowed by the wildcard param.
+  router.get('/searchConsole/keywords', async (req, res) => {
+    const entry = SOURCES.searchConsole;
+    if (!entry.isEnabled(config)) {
+      return res.status(503).json({
+        error: 'source_not_configured',
+        message: 'Search Console is not enabled. Add its credentials and identifiers to enable it.',
+      });
+    }
+
+    res.setHeader('Cache-Control', 'no-store');
+    const fetcherConfig = entry.buildFetcherConfig(config, env);
+    const {
+      preset,
+      days,
+      startDate,
+      endDate,
+      compare,
+      searchType,
+      device,
+      country,
+      query: queryFilter,
+      queryOperator,
+      page: pageFilter,
+      limit,
+      dataState,
+    } = req.query;
+
+    const result = await querySearchConsoleKeywords(fetcherConfig.siteUrl, {
+      fetchImpl,
+      now: now ? now() : undefined,
+      timeZone: fetcherConfig.timeZone,
+      preset: typeof preset === 'string' && preset ? preset : undefined,
+      days: days !== undefined && days !== '' ? Number(days) : undefined,
+      startDate: typeof startDate === 'string' && startDate ? startDate : undefined,
+      endDate: typeof endDate === 'string' && endDate ? endDate : undefined,
+      compare: compare !== 'false' && compare !== '0',
+      searchType: typeof searchType === 'string' && searchType ? searchType : undefined,
+      device: typeof device === 'string' && device ? device : undefined,
+      country: typeof country === 'string' && country ? country : undefined,
+      queryFilter: typeof queryFilter === 'string' ? queryFilter : undefined,
+      queryOperator: typeof queryOperator === 'string' && queryOperator ? queryOperator : undefined,
+      pageFilter: typeof pageFilter === 'string' ? pageFilter : undefined,
+      rowLimit: limit !== undefined && limit !== '' ? Number(limit) : undefined,
+      dataState: typeof dataState === 'string' && dataState ? dataState : undefined,
+    });
+
+    if (!result.ok) {
+      const isValidation = /must both be|on or before|cannot exceed|is required/i.test(
+        result.error || '',
+      );
+      return res.status(isValidation ? 400 : 502).json({
+        error: isValidation ? 'invalid_parameters' : 'source_fetch_failed',
+        message: result.error,
+      });
+    }
+
+    return res.json(result.data);
+  });
+
+  router.get('/searchConsole/keywords/detail', async (req, res) => {
+    const entry = SOURCES.searchConsole;
+    if (!entry.isEnabled(config)) {
+      return res.status(503).json({
+        error: 'source_not_configured',
+        message: 'Search Console is not enabled. Add its credentials and identifiers to enable it.',
+      });
+    }
+
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (!q) {
+      return res.status(400).json({
+        error: 'invalid_parameters',
+        message: 'Query parameter "q" is required.',
+      });
+    }
+
+    res.setHeader('Cache-Control', 'no-store');
+    const fetcherConfig = entry.buildFetcherConfig(config, env);
+    const {
+      preset,
+      days,
+      startDate,
+      endDate,
+      searchType,
+      device,
+      country,
+      page: pageFilter,
+      dataState,
+    } = req.query;
+
+    const result = await querySearchConsoleKeywordDetail(fetcherConfig.siteUrl, q, {
+      fetchImpl,
+      now: now ? now() : undefined,
+      timeZone: fetcherConfig.timeZone,
+      preset: typeof preset === 'string' && preset ? preset : undefined,
+      days: days !== undefined && days !== '' ? Number(days) : undefined,
+      startDate: typeof startDate === 'string' && startDate ? startDate : undefined,
+      endDate: typeof endDate === 'string' && endDate ? endDate : undefined,
+      searchType: typeof searchType === 'string' && searchType ? searchType : undefined,
+      device: typeof device === 'string' && device ? device : undefined,
+      country: typeof country === 'string' && country ? country : undefined,
+      pageFilter: typeof pageFilter === 'string' ? pageFilter : undefined,
+      dataState: typeof dataState === 'string' && dataState ? dataState : undefined,
+    });
+
+    if (!result.ok) {
+      const isValidation = /must both be|on or before|cannot exceed|is required/i.test(
+        result.error || '',
+      );
+      return res.status(isValidation ? 400 : 502).json({
+        error: isValidation ? 'invalid_parameters' : 'source_fetch_failed',
+        message: result.error,
+      });
+    }
+
+    return res.json(result.data);
+  });
 
   router.get('/:source', (req, res) => {
     const entry = SOURCES[req.params.source];

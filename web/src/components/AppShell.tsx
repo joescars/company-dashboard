@@ -7,6 +7,7 @@ import type { ThemeMode } from '../lib/theme.js';
 export type HeaderRefreshAction = {
   onRefresh: () => void;
   refreshing: boolean;
+  label?: string;
   lastUpdated?: string | null;
   lastUpdatedTitle?: string | null;
 };
@@ -125,7 +126,7 @@ export function AppShell({
           <path d="M21 12a9 9 0 1 1-2.64-6.36" />
           <polyline points="21 3 21 9 15 9" />
         </svg>
-        <span>{refreshAction.refreshing ? 'Refreshing…' : 'Refresh all'}</span>
+        <span>{refreshAction.refreshing ? 'Refreshing…' : (refreshAction.label ?? 'Refresh all')}</span>
       </button>
     );
   };
@@ -153,6 +154,7 @@ export function AppShell({
         {signedIn ? (
           <nav className="app-header__nav" aria-label="Primary">
             {navLink('Overview', '/')}
+            {config?.sources?.searchConsole?.enabled ? navLink('Keywords', '/keywords') : null}
             {navLink('Environment', '/admin')}
           </nav>
         ) : null}
@@ -245,6 +247,7 @@ export function AppShell({
           <div id="app-header-menu" className="app-header__mobile-menu">
             <nav className="app-header__mobile-nav" aria-label="Mobile navigation">
               {navLink('Overview', '/', true)}
+              {config?.sources?.searchConsole?.enabled ? navLink('Keywords', '/keywords', true) : null}
               {navLink('Environment', '/admin', true)}
             </nav>
 

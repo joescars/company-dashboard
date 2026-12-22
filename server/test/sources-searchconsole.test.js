@@ -369,7 +369,203 @@ test('a disabled source returns 503 with a clear error', async () => {
     const body = await response.json();
     assert.equal(body.error, 'source_not_configured');
     assert.match(body.message, /not enabled/i);
+
+    const kwRes = await realFetch(`${disabledBase}/api/sources/searchConsole/keywords`, {
+      headers: { cookie },
+    });
+    assert.equal(kwRes.status, 503);
+
+    const detailRes = await realFetch(
+      `${disabledBase}/api/sources/searchConsole/keywords/detail?q=widget`,
+      { headers: { cookie } },
+    );
+    assert.equal(detailRes.status, 503);
   } finally {
     disabledServer.close();
+  }
+});
+
+test('GET /api/sources/searchConsole/keywords is refused without a session', async () => {
+  const response = await realFetch(`${base}/api/sources/searchConsole/keywords`);
+  assert.equal(response.status, 401);
+  assert.equal((await response.json()).error, 'authentication_required');
+});
+
+test('GET /api/sources/searchConsole/keywords returns comparison deltas and passes filters', async () => {
+  const recordedBodies = [];
+  const impl = async (url, options = {}) => {
+    if (String(url).includes('oauth2.googleapis.com')) {
+      return jsonResponse(200, { access_token: 'stub-access-token', expires_in: 3600 });
+    }
+    if (String(url).includes('/searchAnalytics/query')) {
+      const body = JSON.parse(options.body);
+      recordedBodies.push(body);
+      const dim = body.dimensions?.[0];
+      const isCurrent = body.startDate === '2026-12-01';
+
+      if (dim === 'date') {
+        return jsonResponse(200, {
+          rows: isCurrent
+            ? [
+                { keys: ['2026-12-01'], clicks: 80, impressions: 1000, ctr: 0.08, position: 4.0 },
+                { keys: ['2026-12-07'], clicks: 120, impressions: 2000, ctr: 0.06, position: 5.0 },
+              ]
+            : [
+                { keys: ['2026-11-24'], clicks: 50, impressions: 900, ctr: 0.055, position: 6.0 },
+                { keys: ['2026-11-30'], clicks: 50, impressions: 1100, ctr: 0.045, position: 6.0 },
+              ],
+        });
+      }
+      if (dim === 'query') {
+        return jsonResponse(200, {
+          rows: isCurrent
+            ? [
+                { keys: ['widget repair'], clicks: 120, impressions: 1800, ctr: 0.0667, position: 3.5 },
+                { keys: ['brand new query'], clicks: 25, impressions: 400, ctr: 0.0625, position: 7.2 },
+              ]
+            : [
+                { keys: ['widget repair'], clicks: 90, impressions: 1500, ctr: 0.06, position: 5.5 },
+              ],
+        });
+      }
+    }
+    return jsonResponse(404, { error: { message: 'unexpected url' } });
+  };
+
+  const { cookie } = signIn();
+  let body;
+  await withFetch(impl, async () => {
+    const response = await realFetch(
+      `${base}/api/sources/searchConsole/keywords?startDate=2026-12-01&endDate=2026-12-07&compare=true&device=MOBILE&page=/blog/&limit=500`,
+      { headers: { cookie } },
+    );
+    assert.equal(response.status, 200);
+    body = await response.json();
+  });
+
+  assert.deepEqual(body.period, { startDate: '2026-12-01', endDate: '2026-12-07' });
+  assert.deepEqual(body.previousPeriod, { startDate: '2026-11-24', endDate: '2026-11-30' });
+  assert.equal(body.totals.clicks, 200);
+  assert.equal(body.previousTotals.clicks, 100);
+  assert.equal(body.keywords.length, 2);
+
+  const existing = body.keywords.find((k) => k.query === 'widget repair');
+  assert.equal(existing.clicksDelta, 30);
+  assert.equal(existing.impressionsDelta, 300);
+  assert.equal(existing.positionDelta, -2);
+  assert.equal(existing.isNew, false);
+
+  const fresh = body.keywords.find((k) => k.query === 'brand new query');
+  assert.equal(fresh.clicksDelta, 25);
+  assert.equal(fresh.prevPosition, null);
+  assert.equal(fresh.isNew, true);
+
+  // Verify dimension filters were passed through to GSC
+  const queryReq = recordedBodies.find((b) => b.dimensions?.[0] === 'query' && b.startDate === '2026-12-01');
+  assert.equal(queryReq.rowLimit, 500);
+  const filters = queryReq.dimensionFilterGroups?.[0]?.filters ?? [];
+  assert.ok(filters.some((f) => f.dimension === 'device' && f.expression === 'MOBILE'));
+  assert.ok(filters.some((f) => f.dimension === 'page' && f.expression === '/blog/'));
+});
+
+test('GET /api/sources/searchConsole/keywords validates bad date ranges', async () => {
+  const { cookie } = signIn();
+  const response = await realFetch(
+    `${base}/api/sources/searchConsole/keywords?startDate=2026-12-10&endDate=2026-12-01`,
+    { headers: { cookie } },
+  );
+  assert.equal(response.status, 400);
+  const body = await response.json();
+  assert.equal(body.error, 'invalid_parameters');
+});
+
+test('resolveKeywordPeriod supports the yesterday preset with day-before comparison', async () => {
+  const { resolveKeywordPeriod } = await import('../src/sources/searchConsole.js');
+  const resolved = resolveKeywordPeriod({
+    preset: 'yesterday',
+    now: new Date('2026-12-22T14:00:00Z'),
+    timeZone: 'UTC',
+  });
+  assert.deepEqual(resolved.period, { startDate: '2026-12-21', endDate: '2026-12-21' });
+  assert.deepEqual(resolved.previousPeriod, { startDate: '2026-12-20', endDate: '2026-12-20' });
+  assert.equal(resolved.spanDays, 1);
+});
+
+test('GET /api/sources/searchConsole/keywords/detail returns daily, pages, devices, and countries', async () => {
+  const recordedBodies = [];
+  const impl = async (url, options = {}) => {
+    if (String(url).includes('oauth2.googleapis.com')) {
+      return jsonResponse(200, { access_token: 'stub-access-token', expires_in: 3600 });
+    }
+    if (String(url).includes('/searchAnalytics/query')) {
+      const body = JSON.parse(options.body);
+      recordedBodies.push(body);
+      const dim = body.dimensions?.[0];
+      if (dim === 'date') {
+        return jsonResponse(200, {
+          rows: [{ keys: ['2026-12-05'], clicks: 40, impressions: 500, ctr: 0.08, position: 3.1 }],
+        });
+      }
+      if (dim === 'page') {
+        return jsonResponse(200, {
+          rows: [
+            {
+              keys: ['https://example.com/analytics/guide'],
+              clicks: 40,
+              impressions: 500,
+              ctr: 0.08,
+              position: 3.1,
+            },
+          ],
+        });
+      }
+      if (dim === 'device') {
+        return jsonResponse(200, {
+          rows: [{ keys: ['DESKTOP'], clicks: 30, impressions: 350, ctr: 0.085, position: 2.9 }],
+        });
+      }
+      if (dim === 'country') {
+        return jsonResponse(200, {
+          rows: [{ keys: ['usa'], clicks: 35, impressions: 420, ctr: 0.083, position: 3.0 }],
+        });
+      }
+    }
+    return jsonResponse(404, { error: { message: 'unexpected url' } });
+  };
+
+  const { cookie } = signIn();
+
+  // Missing q -> 400
+  const badRes = await realFetch(`${base}/api/sources/searchConsole/keywords/detail`, {
+    headers: { cookie },
+  });
+  assert.equal(badRes.status, 400);
+
+  let body;
+  await withFetch(impl, async () => {
+    const response = await realFetch(
+      `${base}/api/sources/searchConsole/keywords/detail?q=${encodeURIComponent('widget repair')}&days=28`,
+      { headers: { cookie } },
+    );
+    assert.equal(response.status, 200);
+    body = await response.json();
+  });
+
+  assert.equal(body.query, 'widget repair');
+  assert.equal(body.totals.clicks, 40);
+  assert.equal(body.daily.length, 1);
+  assert.equal(body.pages[0].page, 'https://example.com/analytics/guide');
+  assert.equal(body.devices[0].device, 'DESKTOP');
+  assert.equal(body.countries[0].country, 'usa');
+
+  // Every request must filter exact query equals 'widget repair'
+  assert.equal(recordedBodies.length, 4);
+  for (const reqBody of recordedBodies) {
+    const filters = reqBody.dimensionFilterGroups?.[0]?.filters ?? [];
+    assert.ok(
+      filters.some(
+        (f) => f.dimension === 'query' && f.operator === 'equals' && f.expression === 'widget repair',
+      ),
+    );
   }
 });

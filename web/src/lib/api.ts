@@ -470,3 +470,139 @@ export async function saveEnvValues(
     }),
   );
 }
+
+/* ------------------------------------------------------------------ *
+ * Search Console keyword explorer
+ * ------------------------------------------------------------------ */
+
+export type SearchConsoleSearchType = 'web' | 'image' | 'video' | 'news';
+export type SearchConsoleDevice = '' | 'DESKTOP' | 'MOBILE' | 'TABLET';
+
+export interface KeywordMetricsTotals {
+  clicks: number;
+  impressions: number;
+  ctr: number;
+  position: number;
+}
+
+export interface KeywordRow {
+  query: string;
+  clicks: number;
+  impressions: number;
+  ctr: number;
+  position: number;
+  prevClicks: number | null;
+  prevImpressions: number | null;
+  prevCtr: number | null;
+  prevPosition: number | null;
+  clicksDelta: number | null;
+  impressionsDelta: number | null;
+  ctrDelta: number | null;
+  positionDelta: number | null;
+  isNew: boolean;
+}
+
+export interface KeywordsResponse {
+  siteUrl: string;
+  fetchedAt: string;
+  period: { startDate: string; endDate: string };
+  previousPeriod: { startDate: string; endDate: string } | null;
+  filters: {
+    searchType: SearchConsoleSearchType;
+    device: string | null;
+    country: string | null;
+    queryFilter: string;
+    pageFilter: string;
+    rowLimit: number;
+    compare: boolean;
+  };
+  totals: KeywordMetricsTotals;
+  previousTotals: KeywordMetricsTotals | null;
+  daily: SearchConsoleDailyRow[];
+  previousDaily: SearchConsoleDailyRow[] | null;
+  keywords: KeywordRow[];
+  truncated: boolean;
+}
+
+export interface KeywordDetailResponse {
+  query: string;
+  period: { startDate: string; endDate: string };
+  totals: KeywordMetricsTotals;
+  daily: SearchConsoleDailyRow[];
+  pages: { page: string; clicks: number; impressions: number; ctr: number; position: number }[];
+  devices: { device: string; clicks: number; impressions: number; ctr: number; position: number }[];
+  countries: { country: string; clicks: number; impressions: number; ctr: number; position: number }[];
+}
+
+export interface KeywordsQueryParams {
+  preset?: 'yesterday';
+  days?: number;
+  startDate?: string;
+  endDate?: string;
+  compare?: boolean;
+  searchType?: SearchConsoleSearchType;
+  device?: SearchConsoleDevice;
+  country?: string;
+  query?: string;
+  page?: string;
+  limit?: number;
+}
+
+export async function fetchKeywords(
+  params: KeywordsQueryParams,
+  signal?: AbortSignal,
+): Promise<KeywordsResponse> {
+  const qs = new URLSearchParams();
+  if (params.preset) {
+    qs.set('preset', params.preset);
+  } else if (params.startDate && params.endDate) {
+    qs.set('startDate', params.startDate);
+    qs.set('endDate', params.endDate);
+  } else if (params.days) {
+    qs.set('days', String(params.days));
+  }
+  if (params.compare !== undefined) qs.set('compare', params.compare ? 'true' : 'false');
+  if (params.searchType) qs.set('searchType', params.searchType);
+  if (params.device) qs.set('device', params.device);
+  if (params.country) qs.set('country', params.country);
+  if (params.query) qs.set('query', params.query);
+  if (params.page) qs.set('page', params.page);
+  if (params.limit) qs.set('limit', String(params.limit));
+
+  return json<KeywordsResponse>(
+    await fetch(`/api/sources/searchConsole/keywords?${qs.toString()}`, {
+      signal,
+      headers: { Accept: 'application/json' },
+    }),
+  );
+}
+
+export async function fetchKeywordDetail(
+  q: string,
+  params: Pick<
+    KeywordsQueryParams,
+    'preset' | 'days' | 'startDate' | 'endDate' | 'searchType' | 'device' | 'country' | 'page'
+  >,
+  signal?: AbortSignal,
+): Promise<KeywordDetailResponse> {
+  const qs = new URLSearchParams({ q });
+  if (params.preset) {
+    qs.set('preset', params.preset);
+  } else if (params.startDate && params.endDate) {
+    qs.set('startDate', params.startDate);
+    qs.set('endDate', params.endDate);
+  } else if (params.days) {
+    qs.set('days', String(params.days));
+  }
+  if (params.searchType) qs.set('searchType', params.searchType);
+  if (params.device) qs.set('device', params.device);
+  if (params.country) qs.set('country', params.country);
+  if (params.page) qs.set('page', params.page);
+
+  return json<KeywordDetailResponse>(
+    await fetch(`/api/sources/searchConsole/keywords/detail?${qs.toString()}`, {
+      signal,
+      headers: { Accept: 'application/json' },
+    }),
+  );
+}

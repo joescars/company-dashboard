@@ -7,6 +7,7 @@ import { usePath } from './lib/router.js';
 import { applyAccent, applyThemeMode, readThemeMode, type ThemeMode } from './lib/theme.js';
 import { AdminEnv } from './pages/AdminEnv.js';
 import { Dashboard } from './pages/Dashboard.js';
+import { Keywords } from './pages/Keywords.js';
 import { SignIn } from './pages/SignIn.js';
 
 export function App() {
@@ -85,6 +86,14 @@ export function App() {
     return (
       <AppShell {...shellProps}>
         <AdminEnv csrfToken={auth.csrfToken} />
+      </AppShell>
+    );
+  }
+
+  if (path === '/keywords') {
+    return (
+      <AppShell {...shellProps}>
+        <Keywords config={config} onRefreshActionChange={setRefreshAction} />
       </AppShell>
     );
   }
