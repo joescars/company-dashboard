@@ -370,6 +370,8 @@ export interface CloudflarePayload {
       yesterday: { visits: number; pageViews: number } | null;
       daily: { date: string; visits: number; pageViews: number }[];
       referrers: { host: string; visits: number; pageViews: number }[];
+      todayReferrers?: { host: string; visits: number; pageViews: number }[];
+      yesterdayReferrers?: { host: string; visits: number; pageViews: number }[];
     }>;
     workers?: Section<{
       windowDays: number;

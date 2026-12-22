@@ -139,6 +139,16 @@ const SAMPLE_WEB_ANALYTICS_REFERRERS = [
   { dimensions: { refererHost: 'www.bing.com' }, count: 250, sum: { visits: 250 } },
 ];
 
+const SAMPLE_WEB_ANALYTICS_REFERRERS_TODAY = [
+  { dimensions: { refererHost: 'www.google.com' }, count: 700, sum: { visits: 650 } },
+  { dimensions: { refererHost: '' }, count: 500, sum: { visits: 480 } },
+];
+
+const SAMPLE_WEB_ANALYTICS_REFERRERS_YESTERDAY = [
+  { dimensions: { refererHost: '' }, count: 400, sum: { visits: 380 } },
+  { dimensions: { refererHost: 'www.bing.com' }, count: 120, sum: { visits: 110 } },
+];
+
 const SAMPLE_PAGES_PROJECTS = [
   {
     name: 'marketing-site',
@@ -205,6 +215,8 @@ function makeHappyFetch({ onRequest } = {}) {
                 {
                   daily: SAMPLE_WEB_ANALYTICS_DAILY,
                   referrers: SAMPLE_WEB_ANALYTICS_REFERRERS,
+                  referrersToday: SAMPLE_WEB_ANALYTICS_REFERRERS_TODAY,
+                  referrersYesterday: SAMPLE_WEB_ANALYTICS_REFERRERS_YESTERDAY,
                 },
               ],
             },
@@ -321,6 +333,23 @@ test('happy path across all 5 sections (traffic, waf, webAnalytics, workers, pag
     { host: 'www.google.com', visits: 950, pageViews: 950 },
     { host: 'www.bing.com', visits: 250, pageViews: 250 },
   ]);
+  assert.deepEqual(result.sections.webAnalytics.todayReferrers, [
+    { host: 'www.google.com', visits: 650, pageViews: 700 },
+    { host: '(direct)', visits: 480, pageViews: 500 },
+  ]);
+  assert.deepEqual(result.sections.webAnalytics.yesterdayReferrers, [
+    { host: '(direct)', visits: 380, pageViews: 400 },
+    { host: 'www.bing.com', visits: 110, pageViews: 120 },
+  ]);
+
+  const rumReq = requests.find(
+    (req) => req.url.endsWith('/graphql') && JSON.parse(req.init.body).query.includes('rumPageloadEventsAdaptiveGroups'),
+  );
+  const rumVars = JSON.parse(rumReq.init.body).variables;
+  assert.equal(rumVars.todaySince, '2026-07-15T00:00:00.000Z');
+  assert.equal(rumVars.todayUntil, '2026-07-15T12:00:00.000Z');
+  assert.equal(rumVars.yesterdaySince, '2026-07-14T00:00:00.000Z');
+  assert.equal(rumVars.yesterdayUntil, '2026-07-14T23:59:59.999Z');
 
   // Workers
   assert.equal(result.sections.workers.ok, true);
@@ -506,6 +535,8 @@ test('pure shaping helpers handle empty inputs cleanly', () => {
   assert.equal(emptyWebAnalytics.yesterday, null);
   assert.deepEqual(emptyWebAnalytics.daily, []);
   assert.deepEqual(emptyWebAnalytics.referrers, []);
+  assert.deepEqual(emptyWebAnalytics.todayReferrers, []);
+  assert.deepEqual(emptyWebAnalytics.yesterdayReferrers, []);
 });
 
 test('cloudflareConfigFromApp reads env credentials and appConfig fallbacks', () => {

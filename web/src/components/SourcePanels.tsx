@@ -594,6 +594,25 @@ export function CloudflarePanel({ payload }: { payload: CloudflarePayload }) {
         : webAnalytics.totals
     : null;
 
+  const hasDailyWebAnalyticsReferrers = Boolean(
+    webAnalytics?.ok &&
+      (Array.isArray(webAnalytics.todayReferrers) ||
+        Array.isArray(webAnalytics.yesterdayReferrers)),
+  );
+
+  const activeWebAnalyticsReferrers = webAnalytics?.ok
+    ? !hasDailyWebAnalyticsReferrers || windowKey === '28d'
+      ? webAnalytics.referrers
+      : windowKey === 'today'
+        ? (webAnalytics.todayReferrers ?? [])
+        : (webAnalytics.yesterdayReferrers ?? [])
+    : [];
+
+  const referrersWindowLabel =
+    !hasDailyWebAnalyticsReferrers || windowKey === '28d'
+      ? `${webAnalytics?.ok ? webAnalytics.windowDays : 28}d`
+      : windowKey;
+
   const showWindowToggle = Boolean(traffic?.ok || webAnalytics?.ok);
   const wafRules = waf?.ok && Array.isArray(waf.byRule) ? waf.byRule : [];
   const wafAsns = waf?.ok && Array.isArray(waf.topAsns) ? waf.topAsns : [];
@@ -744,16 +763,16 @@ export function CloudflarePanel({ payload }: { payload: CloudflarePayload }) {
 
                 <DataTable
                   columns={[
-                    { key: 'host', label: `Top referrers (${webAnalytics.windowDays}d)` },
+                    { key: 'host', label: `Top referrers (${referrersWindowLabel})` },
                     { key: 'visits', label: 'Visits', align: 'end' },
                     { key: 'pageViews', label: 'Loads', align: 'end' },
                   ]}
-                  rows={webAnalytics.referrers.slice(0, 8).map((ref) => ({
+                  rows={activeWebAnalyticsReferrers.slice(0, 8).map((ref) => ({
                     host: <code className="mono-clip">{ref.host}</code>,
                     visits: count(ref.visits),
                     pageViews: count(ref.pageViews),
                   }))}
-                  emptyLabel="No Web Analytics referrers recorded."
+                  emptyLabel={`No Web Analytics referrers recorded for ${referrersWindowLabel}.`}
                 />
               </>
             ) : (

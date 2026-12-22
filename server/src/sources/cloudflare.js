@@ -95,7 +95,16 @@ const WORKERS_QUERY = `query AccountWorkers($accountTag: string!, $since: Time!,
   }
 }`;
 
-const WEB_ANALYTICS_QUERY_BY_HOSTS = `query AccountWebAnalyticsByHosts($accountTag: string!, $since: Time!, $until: Time!, $hosts: [string!]) {
+const WEB_ANALYTICS_QUERY_BY_HOSTS = `query AccountWebAnalyticsByHosts(
+  $accountTag: string!
+  $since: Time!
+  $until: Time!
+  $todaySince: Time!
+  $todayUntil: Time!
+  $yesterdaySince: Time!
+  $yesterdayUntil: Time!
+  $hosts: [string!]
+) {
   viewer {
     accounts(filter: { accountTag: $accountTag }) {
       daily: rumPageloadEventsAdaptiveGroups(
@@ -116,11 +125,37 @@ const WEB_ANALYTICS_QUERY_BY_HOSTS = `query AccountWebAnalyticsByHosts($accountT
         sum { visits }
         dimensions { refererHost }
       }
+      referrersToday: rumPageloadEventsAdaptiveGroups(
+        limit: 25
+        orderBy: [sum_visits_DESC]
+        filter: { datetime_geq: $todaySince, datetime_leq: $todayUntil, requestHost_in: $hosts }
+      ) {
+        count
+        sum { visits }
+        dimensions { refererHost }
+      }
+      referrersYesterday: rumPageloadEventsAdaptiveGroups(
+        limit: 25
+        orderBy: [sum_visits_DESC]
+        filter: { datetime_geq: $yesterdaySince, datetime_leq: $yesterdayUntil, requestHost_in: $hosts }
+      ) {
+        count
+        sum { visits }
+        dimensions { refererHost }
+      }
     }
   }
 }`;
 
-const WEB_ANALYTICS_QUERY_ALL = `query AccountWebAnalytics($accountTag: string!, $since: Time!, $until: Time!) {
+const WEB_ANALYTICS_QUERY_ALL = `query AccountWebAnalytics(
+  $accountTag: string!
+  $since: Time!
+  $until: Time!
+  $todaySince: Time!
+  $todayUntil: Time!
+  $yesterdaySince: Time!
+  $yesterdayUntil: Time!
+) {
   viewer {
     accounts(filter: { accountTag: $accountTag }) {
       daily: rumPageloadEventsAdaptiveGroups(
@@ -136,6 +171,24 @@ const WEB_ANALYTICS_QUERY_ALL = `query AccountWebAnalytics($accountTag: string!,
         limit: 25
         orderBy: [sum_visits_DESC]
         filter: { datetime_geq: $since, datetime_leq: $until }
+      ) {
+        count
+        sum { visits }
+        dimensions { refererHost }
+      }
+      referrersToday: rumPageloadEventsAdaptiveGroups(
+        limit: 25
+        orderBy: [sum_visits_DESC]
+        filter: { datetime_geq: $todaySince, datetime_leq: $todayUntil }
+      ) {
+        count
+        sum { visits }
+        dimensions { refererHost }
+      }
+      referrersYesterday: rumPageloadEventsAdaptiveGroups(
+        limit: 25
+        orderBy: [sum_visits_DESC]
+        filter: { datetime_geq: $yesterdaySince, datetime_leq: $yesterdayUntil }
       ) {
         count
         sum { visits }
@@ -574,9 +627,28 @@ export function shapeWorkers(input, { windowDays = WORKERS_LOOKBACK_DAYS } = {})
   };
 }
 
+function shapeReferrerGroups(rawGroups) {
+  const byRef = new Map();
+  for (const group of Array.isArray(rawGroups) ? rawGroups : []) {
+    const visits = num(group?.sum?.visits) ?? 0;
+    const pageViews = num(group?.count) ?? 0;
+    if (visits <= 0) continue;
+    const rawHost = cleanStr(group?.dimensions?.refererHost);
+    const host = rawHost ?? '(direct)';
+    const existing = byRef.get(host) ?? { host, visits: 0, pageViews: 0 };
+    existing.visits += visits;
+    existing.pageViews += pageViews;
+    byRef.set(host, existing);
+  }
+
+  return [...byRef.values()]
+    .sort((a, b) => b.visits - a.visits || b.pageViews - a.pageViews || (a.host < b.host ? -1 : 1))
+    .slice(0, MAX_WEB_ANALYTICS_REFERRERS);
+}
+
 /**
  * Shape Cloudflare Web Analytics (RUM) daily & referrer groups into
- * `{ windowDays, hosts, totals, today, yesterday, daily, referrers }`.
+ * `{ windowDays, hosts, totals, today, yesterday, daily, referrers, todayReferrers, yesterdayReferrers }`.
  */
 export function shapeWebAnalytics(
   input,
@@ -584,7 +656,6 @@ export function shapeWebAnalytics(
 ) {
   const account = input?.viewer?.accounts?.[0] ?? input ?? {};
   const rawDaily = Array.isArray(account?.daily) ? account.daily : [];
-  const rawReferrers = Array.isArray(account?.referrers) ? account.referrers : [];
 
   const byDate = new Map();
   let totalVisits = 0;
@@ -608,22 +679,9 @@ export function shapeWebAnalytics(
   const todayRow = todayDate ? byDate.get(todayDate) ?? null : null;
   const yesterdayRow = yesterdayDate ? byDate.get(yesterdayDate) ?? null : null;
 
-  const byRef = new Map();
-  for (const group of rawReferrers) {
-    const visits = num(group?.sum?.visits) ?? 0;
-    const pageViews = num(group?.count) ?? 0;
-    if (visits <= 0) continue;
-    const rawHost = cleanStr(group?.dimensions?.refererHost);
-    const host = rawHost ?? '(direct)';
-    const existing = byRef.get(host) ?? { host, visits: 0, pageViews: 0 };
-    existing.visits += visits;
-    existing.pageViews += pageViews;
-    byRef.set(host, existing);
-  }
-
-  const referrers = [...byRef.values()]
-    .sort((a, b) => b.visits - a.visits || b.pageViews - a.pageViews || (a.host < b.host ? -1 : 1))
-    .slice(0, MAX_WEB_ANALYTICS_REFERRERS);
+  const referrers = shapeReferrerGroups(account?.referrers);
+  const todayReferrers = shapeReferrerGroups(account?.referrersToday);
+  const yesterdayReferrers = shapeReferrerGroups(account?.referrersYesterday);
 
   return {
     windowDays,
@@ -636,6 +694,8 @@ export function shapeWebAnalytics(
     yesterday: yesterdayRow ? { visits: yesterdayRow.visits, pageViews: yesterdayRow.pageViews } : null,
     daily,
     referrers,
+    todayReferrers,
+    yesterdayReferrers,
   };
 }
 
@@ -757,12 +817,27 @@ export async function fetchCloudflare(config, { fetchImpl, now = () => new Date(
     const rumYesterdayDate = shiftIsoDate(rumEndDate, -1);
     const until = stamp.toISOString();
     const rumSince = `${rumStartDate}T00:00:00.000Z`;
+    const todaySince = `${rumEndDate}T00:00:00.000Z`;
+    const todayEndOfDay = `${rumEndDate}T23:59:59.999Z`;
+    const todayUntil =
+      until >= todaySince && until < todayEndOfDay ? until : todayEndOfDay;
+    const yesterdaySince = `${rumYesterdayDate}T00:00:00.000Z`;
+    const yesterdayUntil = `${rumYesterdayDate}T23:59:59.999Z`;
     const rumQuery =
       webAnalyticsHosts.length > 0 ? WEB_ANALYTICS_QUERY_BY_HOSTS : WEB_ANALYTICS_QUERY_ALL;
+    const rumBaseVars = {
+      accountTag: accountId,
+      since: rumSince,
+      until,
+      todaySince,
+      todayUntil,
+      yesterdaySince,
+      yesterdayUntil,
+    };
     const rumVars =
       webAnalyticsHosts.length > 0
-        ? { accountTag: accountId, since: rumSince, until, hosts: webAnalyticsHosts }
-        : { accountTag: accountId, since: rumSince, until };
+        ? { ...rumBaseVars, hosts: webAnalyticsHosts }
+        : rumBaseVars;
 
     tasks.push(
       postGraphql('webAnalytics', rumQuery, rumVars, { apiToken, fetchImpl: doFetch }).then(
