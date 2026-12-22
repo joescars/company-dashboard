@@ -349,6 +349,7 @@ export function Dashboard({
                 fetchedAt={state?.envelope?.fetchedAt ?? null}
                 error={state?.error ?? stateError(state)}
                 refreshing={state?.refreshing ?? false}
+                wide={key === 'cloudflare'}
                 onRefresh={() => void refreshOne(key)}
                 subtitle={periodFor(state?.envelope?.data) ?? subtitleFor(key)}
               >

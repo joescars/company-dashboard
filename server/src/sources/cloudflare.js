@@ -27,6 +27,8 @@ const WEB_ANALYTICS_LOOKBACK_DAYS = 28;
 const WAF_LOOKBACK_HOURS = 24;
 const WORKERS_LOOKBACK_DAYS = 7;
 const MAX_WAF_SOURCES = 8;
+const MAX_WAF_RULES = 10;
+const MAX_WAF_ASNS = 8;
 const MAX_WEB_ANALYTICS_REFERRERS = 10;
 const MAX_WORKER_SCRIPTS = 10;
 const MAX_PAGES_PROJECTS = 10;
@@ -60,10 +62,19 @@ const WAF_QUERY = `query ZoneWaf($zoneTag: string!, $since: Time!, $until: Time!
     zones(filter: { zoneTag: $zoneTag }) {
       firewallEventsAdaptiveGroups(
         limit: 100
+        orderBy: [count_DESC]
         filter: { datetime_geq: $since, datetime_leq: $until }
       ) {
         count
-        dimensions { action source }
+        dimensions { action source ruleId description }
+      }
+      topAsns: firewallEventsAdaptiveGroups(
+        limit: 12
+        orderBy: [count_DESC]
+        filter: { datetime_geq: $since, datetime_leq: $until }
+      ) {
+        count
+        dimensions { clientASNDescription clientCountryName action }
       }
     }
   }
@@ -403,16 +414,19 @@ export function shapeTraffic(input, { todayDate = null, yesterdayDate = null } =
 
 /**
  * Shape `firewallEventsAdaptiveGroups` (or a full GraphQL `data` object) into
- * `{ windowHours, totalEvents, byAction, bySource }`.
+ * `{ windowHours, totalEvents, byAction, bySource, byRule, topAsns }`.
  */
 export function shapeWaf(input, { windowHours = WAF_LOOKBACK_HOURS } = {}) {
+  const zone = Array.isArray(input) ? null : (input?.viewer?.zones?.[0] ?? null);
   const groups = Array.isArray(input)
     ? input
-    : (input?.viewer?.zones?.[0]?.firewallEventsAdaptiveGroups ?? []);
+    : (zone?.firewallEventsAdaptiveGroups ?? []);
+  const rawAsns = Array.isArray(zone?.topAsns) ? zone.topAsns : [];
 
   let totalEvents = 0;
   const actionCounts = new Map();
   const sourceCounts = new Map();
+  const ruleCounts = new Map();
 
   for (const group of groups) {
     const count = num(group?.count) ?? 0;
@@ -423,6 +437,22 @@ export function shapeWaf(input, { windowHours = WAF_LOOKBACK_HOURS } = {}) {
 
     const source = cleanStr(group?.dimensions?.source) ?? 'unknown';
     sourceCounts.set(source, (sourceCounts.get(source) ?? 0) + count);
+
+    const ruleId = cleanStr(group?.dimensions?.ruleId);
+    const description = cleanStr(group?.dimensions?.description);
+    if (ruleId || description) {
+      const label = description ?? ruleId ?? source;
+      const ruleKey = `${ruleId ?? label}::${action}`;
+      const existing = ruleCounts.get(ruleKey) ?? {
+        ruleId: ruleId ?? '',
+        description: label,
+        action,
+        source,
+        count: 0,
+      };
+      existing.count += count;
+      ruleCounts.set(ruleKey, existing);
+    }
   }
 
   const byAction = [...actionCounts.entries()]
@@ -434,11 +464,34 @@ export function shapeWaf(input, { windowHours = WAF_LOOKBACK_HOURS } = {}) {
     .sort((a, b) => b.count - a.count || (a.source < b.source ? -1 : 1))
     .slice(0, MAX_WAF_SOURCES);
 
+  const byRule = [...ruleCounts.values()]
+    .sort((a, b) => b.count - a.count || (a.description < b.description ? -1 : 1))
+    .slice(0, MAX_WAF_RULES);
+
+  const asnMap = new Map();
+  for (const group of rawAsns) {
+    const count = num(group?.count) ?? 0;
+    if (count <= 0) continue;
+    const asn = cleanStr(group?.dimensions?.clientASNDescription) ?? 'Unknown network';
+    const country = cleanStr(group?.dimensions?.clientCountryName) ?? '—';
+    const action = cleanStr(group?.dimensions?.action) ?? 'unknown';
+    const key = `${asn}::${country}::${action}`;
+    const existing = asnMap.get(key) ?? { asn, country, action, count: 0 };
+    existing.count += count;
+    asnMap.set(key, existing);
+  }
+
+  const topAsns = [...asnMap.values()]
+    .sort((a, b) => b.count - a.count || (a.asn < b.asn ? -1 : 1))
+    .slice(0, MAX_WAF_ASNS);
+
   return {
     windowHours,
     totalEvents,
     byAction,
     bySource,
+    byRule,
+    topAsns,
   };
 }
 

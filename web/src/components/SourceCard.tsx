@@ -27,6 +27,7 @@ export interface SourceCardProps {
   error?: string | null;
   onRefresh?: () => void;
   refreshing?: boolean;
+  wide?: boolean;
   children?: ReactNode;
 }
 
@@ -38,13 +39,14 @@ export function SourceCard({
   error,
   onRefresh,
   refreshing = false,
+  wide = false,
   children,
 }: SourceCardProps) {
   const interactive = typeof onRefresh === 'function';
 
   return (
     <section
-      className="md-card source-card"
+      className={wide ? 'md-card source-card source-card--wide' : 'md-card source-card'}
       data-status={status}
       aria-busy={status === 'loading' || refreshing}
     >

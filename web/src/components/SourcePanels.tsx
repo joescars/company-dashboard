@@ -595,8 +595,10 @@ export function CloudflarePanel({ payload }: { payload: CloudflarePayload }) {
     : null;
 
   const showWindowToggle = Boolean(traffic?.ok || webAnalytics?.ok);
+  const wafRules = waf?.ok && Array.isArray(waf.byRule) ? waf.byRule : [];
+  const wafAsns = waf?.ok && Array.isArray(waf.topAsns) ? waf.topAsns : [];
 
-  const wafRows = waf?.ok
+  const wafFallbackRows = waf?.ok
     ? [
         ...waf.byAction.slice(0, 5).map((entry) => ({
           kind: 'Action',
@@ -610,6 +612,8 @@ export function CloudflarePanel({ payload }: { payload: CloudflarePayload }) {
         })),
       ]
     : [];
+
+  const hasInfra = Boolean(workers || pages);
 
   return (
     <>
@@ -637,193 +641,269 @@ export function CloudflarePanel({ payload }: { payload: CloudflarePayload }) {
         </div>
       ) : null}
 
-      {traffic?.ok ? (
-        <>
-          <div className="stat-row">
-            <Stat
-              label="Requests"
-              value={activeTraffic ? count(activeTraffic.requests) : '—'}
-              hint={
-                windowKey === 'today' && traffic.yesterday
-                  ? deltaHint(traffic.today?.requests ?? null, traffic.yesterday.requests)
-                  : windowKey === '28d'
-                    ? 'Last 28 days'
-                    : undefined
-              }
-            />
-            <Stat
-              label="Cache hit"
-              value={activeTraffic ? percentFromRatio(activeTraffic.cacheHitRatio) : '—'}
-              hint={activeTraffic ? `${count(activeTraffic.cachedRequests)} cached` : undefined}
-            />
-            <Stat
-              label="Bandwidth"
-              value={activeTraffic ? bytes(activeTraffic.bytes) : '—'}
-            />
-            <Stat
-              label="4xx / 5xx"
-              value={
-                activeTraffic
-                  ? `${count(activeTraffic.errors4xx)} / ${count(activeTraffic.errors5xx)}`
-                  : '—'
-              }
-            />
-            <Stat
-              label="Threats"
-              value={activeTraffic ? count(activeTraffic.threats) : '—'}
-            />
-          </div>
+      <div className="cf-grid">
+        {traffic ? (
+          <div className="cf-section">
+            <h3 className="cf-section__title">Edge traffic &amp; CDN</h3>
+            {traffic.ok ? (
+              <>
+                <div className="stat-row">
+                  <Stat
+                    label="Requests"
+                    value={activeTraffic ? count(activeTraffic.requests) : '—'}
+                    hint={
+                      windowKey === 'today' && traffic.yesterday
+                        ? deltaHint(traffic.today?.requests ?? null, traffic.yesterday.requests)
+                        : windowKey === '28d'
+                          ? 'Last 28 days'
+                          : undefined
+                    }
+                  />
+                  <Stat
+                    label="Cache hit"
+                    value={activeTraffic ? percentFromRatio(activeTraffic.cacheHitRatio) : '—'}
+                    hint={activeTraffic ? `${count(activeTraffic.cachedRequests)} cached` : undefined}
+                  />
+                  <Stat
+                    label="Bandwidth"
+                    value={activeTraffic ? bytes(activeTraffic.bytes) : '—'}
+                  />
+                  <Stat
+                    label="Unique IPs"
+                    value={activeTraffic ? count(activeTraffic.uniques) : '—'}
+                  />
+                  <Stat
+                    label="4xx / 5xx"
+                    value={
+                      activeTraffic
+                        ? `${count(activeTraffic.errors4xx)} / ${count(activeTraffic.errors5xx)}`
+                        : '—'
+                    }
+                  />
+                  <Stat
+                    label="Threats"
+                    value={activeTraffic ? count(activeTraffic.threats) : '—'}
+                  />
+                </div>
 
-          {traffic.daily.length > 0 ? (
-            <Sparkline
-              values={traffic.daily.map((day) => day.requests)}
-              label="Daily Cloudflare requests"
-            />
+                {traffic.daily.length > 0 ? (
+                  <Sparkline
+                    values={traffic.daily.map((day) => day.requests)}
+                    label="Daily Cloudflare requests"
+                  />
+                ) : null}
+              </>
+            ) : (
+              sectionFailure('Edge traffic', traffic.error)
+            )}
+          </div>
+        ) : null}
+
+        {webAnalytics ? (
+          <div className="cf-section">
+            <h3 className="cf-section__title">
+              Web Analytics
+              {webAnalytics.ok && webAnalytics.hosts.length > 0
+                ? ` · ${webAnalytics.hosts.join(', ')}`
+                : ''}
+            </h3>
+            {webAnalytics.ok ? (
+              <>
+                <div className="stat-row">
+                  <Stat
+                    label="Visits"
+                    value={activeWebAnalytics ? count(activeWebAnalytics.visits) : '—'}
+                    hint={
+                      windowKey === 'today' && webAnalytics.yesterday
+                        ? deltaHint(webAnalytics.today?.visits ?? null, webAnalytics.yesterday.visits)
+                        : windowKey === '28d'
+                          ? `Last ${webAnalytics.windowDays} days`
+                          : undefined
+                    }
+                  />
+                  <Stat
+                    label="Page loads"
+                    value={activeWebAnalytics ? count(activeWebAnalytics.pageViews) : '—'}
+                    hint={
+                      windowKey === 'today' && webAnalytics.yesterday
+                        ? deltaHint(
+                            webAnalytics.today?.pageViews ?? null,
+                            webAnalytics.yesterday.pageViews,
+                          )
+                        : undefined
+                    }
+                  />
+                </div>
+
+                {webAnalytics.daily.length > 0 ? (
+                  <Sparkline
+                    values={webAnalytics.daily.map((day) => day.visits)}
+                    label="Daily Cloudflare visits"
+                  />
+                ) : null}
+
+                <DataTable
+                  columns={[
+                    { key: 'host', label: `Top referrers (${webAnalytics.windowDays}d)` },
+                    { key: 'visits', label: 'Visits', align: 'end' },
+                    { key: 'pageViews', label: 'Loads', align: 'end' },
+                  ]}
+                  rows={webAnalytics.referrers.slice(0, 8).map((ref) => ({
+                    host: <code className="mono-clip">{ref.host}</code>,
+                    visits: count(ref.visits),
+                    pageViews: count(ref.pageViews),
+                  }))}
+                  emptyLabel="No Web Analytics referrers recorded."
+                />
+              </>
+            ) : (
+              sectionFailure('Web Analytics', webAnalytics.error)
+            )}
+          </div>
+        ) : null}
+
+        {waf ? (
+          <div className="cf-section">
+            <h3 className="cf-section__title">WAF security ({waf.ok ? `${waf.windowHours}h` : '24h'})</h3>
+            {waf.ok ? (
+              <>
+                <div className="stat-row">
+                  <Stat
+                    label="WAF events"
+                    value={count(waf.totalEvents)}
+                    hint={
+                      waf.totalEvents === 0
+                        ? 'No firewall events in window'
+                        : waf.byAction[0]
+                          ? `${count(waf.byAction[0].count)} ${waf.byAction[0].action}`
+                          : undefined
+                    }
+                  />
+                  {wafAsns[0] ? (
+                    <Stat
+                      label="Top blocked source"
+                      value={wafAsns[0].country}
+                      hint={wafAsns[0].asn}
+                    />
+                  ) : null}
+                </div>
+
+                {waf.totalEvents > 0 && wafRules.length > 0 ? (
+                  <DataTable
+                    columns={[
+                      { key: 'rule', label: 'Rule' },
+                      { key: 'action', label: 'Action' },
+                      { key: 'events', label: 'Events', align: 'end' },
+                    ]}
+                    rows={wafRules.slice(0, 8).map((rule) => ({
+                      rule: (
+                        <span className="mono-clip" title={rule.ruleId || rule.description}>
+                          {rule.description}
+                        </span>
+                      ),
+                      action: <code className="mono-clip">{rule.action}</code>,
+                      events: count(rule.count),
+                    }))}
+                  />
+                ) : waf.totalEvents > 0 ? (
+                  <DataTable
+                    columns={[
+                      { key: 'kind', label: 'Type' },
+                      { key: 'label', label: 'Action / Source' },
+                      { key: 'events', label: 'Events', align: 'end' },
+                    ]}
+                    rows={wafFallbackRows.map((row) => ({
+                      kind: row.kind,
+                      label: <code className="mono-clip">{row.label}</code>,
+                      events: row.events,
+                    }))}
+                  />
+                ) : null}
+
+                {wafAsns.length > 0 ? (
+                  <DataTable
+                    columns={[
+                      { key: 'asn', label: 'Top blocked networks' },
+                      { key: 'country', label: 'Country' },
+                      { key: 'events', label: 'Events', align: 'end' },
+                    ]}
+                    rows={wafAsns.slice(0, 5).map((entry) => ({
+                      asn: <span className="mono-clip">{entry.asn}</span>,
+                      country: <code>{entry.country}</code>,
+                      events: count(entry.count),
+                    }))}
+                  />
+                ) : null}
+              </>
+            ) : (
+              sectionFailure('WAF', waf.error)
+            )}
+          </div>
+        ) : null}
+      </div>
+
+      {hasInfra ? (
+        <div className="cf-infra-grid">
+          {workers ? (
+            <div className="cf-section">
+              <h3 className="cf-section__title">Workers ({workers.ok ? `${workers.windowDays}d` : '7d'})</h3>
+              {workers.ok ? (
+                <>
+                  <div className="stat-row">
+                    <Stat label="Requests" value={count(workers.totals.requests)} />
+                    <Stat label="Errors" value={count(workers.totals.errors)} />
+                    <Stat label="Error rate" value={percentFromRatio(workers.totals.errorRate)} />
+                  </div>
+                  <DataTable
+                    columns={[
+                      { key: 'script', label: 'Script' },
+                      { key: 'requests', label: 'Requests', align: 'end' },
+                      { key: 'errors', label: 'Errors', align: 'end' },
+                      { key: 'cpu', label: 'p99 CPU', align: 'end' },
+                    ]}
+                    rows={workers.scripts.map((script) => ({
+                      script: <code className="mono-clip">{script.scriptName}</code>,
+                      requests: count(script.requests),
+                      errors: count(script.errors),
+                      cpu: script.cpuTimeP99Ms !== null ? `${script.cpuTimeP99Ms.toFixed(1)} ms` : '—',
+                    }))}
+                    emptyLabel="No Worker invocations in the last 7 days."
+                  />
+                </>
+              ) : (
+                sectionFailure('Workers', workers.error)
+              )}
+            </div>
           ) : null}
-        </>
-      ) : null}
 
-      {traffic && !traffic.ok ? sectionFailure('Edge traffic', traffic.error) : null}
-
-      {waf?.ok ? (
-        <>
-          <div className="stat-row">
-            <Stat
-              label={`WAF events (${waf.windowHours}h)`}
-              value={count(waf.totalEvents)}
-              hint={
-                waf.totalEvents === 0
-                  ? 'No firewall events in window'
-                  : waf.byAction[0]
-                    ? `Top action: ${waf.byAction[0].action}`
-                    : undefined
-              }
-            />
-          </div>
-          {waf.totalEvents > 0 ? (
-            <DataTable
-              columns={[
-                { key: 'kind', label: 'Type' },
-                { key: 'label', label: 'Action / Source' },
-                { key: 'events', label: 'Events', align: 'end' },
-              ]}
-              rows={wafRows.map((row) => ({
-                kind: row.kind,
-                label: <code className="mono-clip">{row.label}</code>,
-                events: row.events,
-              }))}
-            />
+          {pages ? (
+            <div className="cf-section">
+              <h3 className="cf-section__title">Pages deployments</h3>
+              {pages.ok ? (
+                <DataTable
+                  columns={[
+                    { key: 'project', label: 'Project' },
+                    { key: 'status', label: 'Status' },
+                    { key: 'branch', label: 'Branch' },
+                    { key: 'deployed', label: 'Deployed', align: 'end' },
+                  ]}
+                  rows={pages.projects.map((project) => ({
+                    project: <code className="mono-clip">{project.name}</code>,
+                    status: project.latestDeployment?.status ?? '—',
+                    branch: project.latestDeployment?.branch ?? project.productionBranch ?? '—',
+                    deployed: project.latestDeployment?.createdAt
+                      ? relativeTime(project.latestDeployment.createdAt)
+                      : '—',
+                  }))}
+                  emptyLabel="No Cloudflare Pages projects found."
+                />
+              ) : (
+                sectionFailure('Pages', pages.error)
+              )}
+            </div>
           ) : null}
-        </>
+        </div>
       ) : null}
-
-      {waf && !waf.ok ? sectionFailure('WAF', waf.error) : null}
-
-      {webAnalytics?.ok ? (
-        <>
-          <div className="stat-row">
-            <Stat
-              label="Visits"
-              value={activeWebAnalytics ? count(activeWebAnalytics.visits) : '—'}
-              hint={
-                windowKey === 'today' && webAnalytics.yesterday
-                  ? deltaHint(webAnalytics.today?.visits ?? null, webAnalytics.yesterday.visits)
-                  : windowKey === '28d'
-                    ? webAnalytics.hosts.length > 0
-                      ? `${webAnalytics.hosts.join(', ')} · ${webAnalytics.windowDays}d`
-                      : `Last ${webAnalytics.windowDays} days`
-                    : undefined
-              }
-            />
-            <Stat
-              label="Page loads"
-              value={activeWebAnalytics ? count(activeWebAnalytics.pageViews) : '—'}
-              hint={
-                windowKey === 'today' && webAnalytics.yesterday
-                  ? deltaHint(webAnalytics.today?.pageViews ?? null, webAnalytics.yesterday.pageViews)
-                  : undefined
-              }
-            />
-          </div>
-
-          {webAnalytics.daily.length > 0 ? (
-            <Sparkline
-              values={webAnalytics.daily.map((day) => day.visits)}
-              label="Daily Cloudflare visits"
-            />
-          ) : null}
-
-          <DataTable
-            columns={[
-              { key: 'host', label: `Referrer (${webAnalytics.windowDays}d)` },
-              { key: 'visits', label: 'Visits', align: 'end' },
-              { key: 'pageViews', label: 'Page loads', align: 'end' },
-            ]}
-            rows={webAnalytics.referrers.map((ref) => ({
-              host: <code className="mono-clip">{ref.host}</code>,
-              visits: count(ref.visits),
-              pageViews: count(ref.pageViews),
-            }))}
-            emptyLabel="No Web Analytics referrers recorded."
-          />
-        </>
-      ) : null}
-
-      {webAnalytics && !webAnalytics.ok
-        ? sectionFailure('Web Analytics', webAnalytics.error)
-        : null}
-
-      {workers?.ok ? (
-        <>
-          <div className="stat-row">
-            <Stat
-              label={`Worker requests (${workers.windowDays}d)`}
-              value={count(workers.totals.requests)}
-            />
-            <Stat label="Worker errors" value={count(workers.totals.errors)} />
-            <Stat label="Error rate" value={percentFromRatio(workers.totals.errorRate)} />
-          </div>
-          <DataTable
-            columns={[
-              { key: 'script', label: 'Script' },
-              { key: 'requests', label: 'Requests', align: 'end' },
-              { key: 'errors', label: 'Errors', align: 'end' },
-              { key: 'cpu', label: 'p99 CPU', align: 'end' },
-            ]}
-            rows={workers.scripts.map((script) => ({
-              script: <code className="mono-clip">{script.scriptName}</code>,
-              requests: count(script.requests),
-              errors: count(script.errors),
-              cpu: script.cpuTimeP99Ms !== null ? `${script.cpuTimeP99Ms.toFixed(1)} ms` : '—',
-            }))}
-            emptyLabel="No Worker invocations in the last 7 days."
-          />
-        </>
-      ) : null}
-
-      {workers && !workers.ok ? sectionFailure('Workers', workers.error) : null}
-
-      {pages?.ok ? (
-        <DataTable
-          columns={[
-            { key: 'project', label: 'Pages project' },
-            { key: 'status', label: 'Status' },
-            { key: 'branch', label: 'Branch' },
-            { key: 'deployed', label: 'Deployed', align: 'end' },
-          ]}
-          rows={pages.projects.map((project) => ({
-            project: <code className="mono-clip">{project.name}</code>,
-            status: project.latestDeployment?.status ?? '—',
-            branch: project.latestDeployment?.branch ?? project.productionBranch ?? '—',
-            deployed: project.latestDeployment?.createdAt
-              ? relativeTime(project.latestDeployment.createdAt)
-              : '—',
-          }))}
-          emptyLabel="No Cloudflare Pages projects found."
-        />
-      ) : null}
-
-      {pages && !pages.ok ? sectionFailure('Pages', pages.error) : null}
     </>
   );
 }

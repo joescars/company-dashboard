@@ -348,6 +348,19 @@ export interface CloudflarePayload {
       totalEvents: number;
       byAction: { action: string; count: number }[];
       bySource: { source: string; count: number }[];
+      byRule?: {
+        ruleId: string;
+        description: string;
+        action: string;
+        source: string;
+        count: number;
+      }[];
+      topAsns?: {
+        asn: string;
+        country: string;
+        action: string;
+        count: number;
+      }[];
     }>;
     webAnalytics?: Section<{
       windowDays: number;

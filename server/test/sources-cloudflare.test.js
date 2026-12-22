@@ -61,9 +61,52 @@ const SAMPLE_TRAFFIC_GROUPS = [
 ];
 
 const SAMPLE_WAF_GROUPS = [
-  { count: 120, dimensions: { action: 'block', source: 'firewallManaged' } },
-  { count: 45, dimensions: { action: 'managed_challenge', source: 'firewallCustom' } },
-  { count: 30, dimensions: { action: 'block', source: 'rateLimit' } },
+  {
+    count: 120,
+    dimensions: {
+      action: 'block',
+      source: 'firewallManaged',
+      ruleId: 'rule-managed-1',
+      description: 'Version Control - Information Disclosure',
+    },
+  },
+  {
+    count: 45,
+    dimensions: {
+      action: 'managed_challenge',
+      source: 'firewallCustom',
+      ruleId: 'rule-custom-1',
+      description: 'Geography-based rule [Template]',
+    },
+  },
+  {
+    count: 30,
+    dimensions: {
+      action: 'block',
+      source: 'rateLimit',
+      ruleId: 'rule-rl-1',
+      description: '',
+    },
+  },
+];
+
+const SAMPLE_WAF_ASNS = [
+  {
+    count: 95,
+    dimensions: {
+      clientASNDescription: 'Tencent Building, Kejizhongyi Avenue',
+      clientCountryName: 'SG',
+      action: 'block',
+    },
+  },
+  {
+    count: 30,
+    dimensions: {
+      clientASNDescription: 'Amazon.com, Inc.',
+      clientCountryName: 'US',
+      action: 'block',
+    },
+  },
 ];
 
 const SAMPLE_WORKERS_GROUPS = [
@@ -135,7 +178,16 @@ function makeHappyFetch({ onRequest } = {}) {
       }
       if (parsed.query.includes('firewallEventsAdaptiveGroups')) {
         return jsonResponse({
-          data: { viewer: { zones: [{ firewallEventsAdaptiveGroups: SAMPLE_WAF_GROUPS }] } },
+          data: {
+            viewer: {
+              zones: [
+                {
+                  firewallEventsAdaptiveGroups: SAMPLE_WAF_GROUPS,
+                  topAsns: SAMPLE_WAF_ASNS,
+                },
+              ],
+            },
+          },
         });
       }
       if (parsed.query.includes('workersInvocationsAdaptive')) {
@@ -218,6 +270,43 @@ test('happy path across all 5 sections (traffic, waf, webAnalytics, workers, pag
   ]);
   assert.equal(result.sections.waf.bySource[0].source, 'firewallManaged');
   assert.equal(result.sections.waf.bySource[0].count, 120);
+  assert.deepEqual(result.sections.waf.byRule, [
+    {
+      ruleId: 'rule-managed-1',
+      description: 'Version Control - Information Disclosure',
+      action: 'block',
+      source: 'firewallManaged',
+      count: 120,
+    },
+    {
+      ruleId: 'rule-custom-1',
+      description: 'Geography-based rule [Template]',
+      action: 'managed_challenge',
+      source: 'firewallCustom',
+      count: 45,
+    },
+    {
+      ruleId: 'rule-rl-1',
+      description: 'rule-rl-1',
+      action: 'block',
+      source: 'rateLimit',
+      count: 30,
+    },
+  ]);
+  assert.deepEqual(result.sections.waf.topAsns, [
+    {
+      asn: 'Tencent Building, Kejizhongyi Avenue',
+      country: 'SG',
+      action: 'block',
+      count: 95,
+    },
+    {
+      asn: 'Amazon.com, Inc.',
+      country: 'US',
+      action: 'block',
+      count: 30,
+    },
+  ]);
 
   // Web Analytics
   assert.equal(result.sections.webAnalytics.ok, true);
@@ -402,6 +491,8 @@ test('pure shaping helpers handle empty inputs cleanly', () => {
   assert.equal(emptyWaf.totalEvents, 0);
   assert.deepEqual(emptyWaf.byAction, []);
   assert.deepEqual(emptyWaf.bySource, []);
+  assert.deepEqual(emptyWaf.byRule, []);
+  assert.deepEqual(emptyWaf.topAsns, []);
 
   const emptyWorkers = shapeWorkers([]);
   assert.equal(emptyWorkers.totals.requests, 0);
