@@ -34,6 +34,8 @@ export function AdminEnv({ csrfToken }: { csrfToken: string }) {
     return () => controller.abort();
   }, []);
 
+  const pendingCount = Object.values(draft).filter((value) => value.trim() !== '').length;
+
   const onSave = async () => {
     const values = Object.fromEntries(
       Object.entries(draft).filter(([, value]) => value.trim() !== ''),
@@ -73,41 +75,38 @@ export function AdminEnv({ csrfToken }: { csrfToken: string }) {
   }
 
   return (
-    <div style={{ padding: '1.5rem', display: 'grid', gap: '1rem', maxWidth: 900 }}>
-      <header>
-        <h1 style={{ margin: '0 0 0.25rem', fontSize: '1.75rem', fontWeight: 500 }}>
-          Environment
-        </h1>
-        <p style={{ margin: 0, color: 'var(--md-on-surface-variant)' }}>
-          Values are write-only. Existing values are never shown; enter a new value to replace one.
+    <div className="env-page">
+      <header className="env-page__header">
+        <h1 className="env-page__title">Environment</h1>
+        <p className="env-page__subtitle">
+          Values are write-only — existing secrets are never displayed. Leave a field blank to keep
+          its current value, or enter a new value to replace it. Every data source is optional and
+          activates automatically once its credentials and IDs are set.
         </p>
       </header>
 
+      <nav className="env-nav" aria-label="Environment sections">
+        {state.manifest.groups.map((group) => {
+          const setCount = group.variables.filter((variable) => variable.set).length;
+          return (
+            <a key={group.id} href={`#env-${group.id}`} className="env-nav__chip">
+              <span>{group.label}</span>
+              <span className="env-nav__count">
+                {setCount}/{group.variables.length}
+              </span>
+            </a>
+          );
+        })}
+      </nav>
+
       {error ? (
-        <p
-          role="alert"
-          style={{
-            background: 'var(--md-error-container)',
-            color: 'var(--md-error)',
-            borderRadius: 'var(--radius-sm)',
-            padding: '0.75rem 1rem',
-            margin: 0,
-          }}
-        >
+        <p role="alert" className="env-alert env-alert--error">
           {error}
         </p>
       ) : null}
 
       {result ? (
-        <div
-          role="status"
-          style={{
-            background: 'var(--md-success-container)',
-            color: 'var(--md-success)',
-            borderRadius: 'var(--radius-sm)',
-            padding: '0.75rem 1rem',
-          }}
-        >
+        <div role="status" className="env-alert env-alert--success">
           <strong style={{ display: 'block' }}>Saved {result.applied.length} variable(s).</strong>
           {result.restartRequired.length > 0 ? (
             <span>Restart the container to apply: {result.restartRequired.join(', ')}</span>
@@ -115,65 +114,90 @@ export function AdminEnv({ csrfToken }: { csrfToken: string }) {
         </div>
       ) : null}
 
-      {state.manifest.groups.map((group) => (
-        <section key={group.key} className="md-card">
-          <h2 style={{ margin: '0 0 0.75rem', fontSize: '1.125rem', fontWeight: 500 }}>
-            {group.label}
-          </h2>
-          <div style={{ display: 'grid', gap: '0.75rem' }}>
-            {group.variables.map((variable) => (
-              <label key={variable.name} style={{ display: 'grid', gap: '0.25rem' }}>
-                <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  <code style={{ fontSize: '0.875rem' }}>{variable.name}</code>
-                  <span
-                    style={{
-                      borderRadius: 'var(--radius-full)',
-                      padding: '0.0625rem 0.5rem',
-                      fontSize: '0.75rem',
-                      fontWeight: 500,
-                      background: variable.set
-                        ? 'var(--md-success-container)'
-                        : 'var(--md-surface-container-high)',
-                      color: variable.set
-                        ? 'var(--md-success)'
-                        : 'var(--md-on-surface-variant)',
-                    }}
-                  >
-                    {variable.set ? 'set' : 'not set'}
-                  </span>
-                  {variable.live ? (
-                    <span style={{ fontSize: '0.75rem', color: 'var(--md-on-surface-variant)' }}>
-                      live
-                    </span>
-                  ) : null}
+      {state.manifest.groups.map((group) => {
+        const setCount = group.variables.filter((variable) => variable.set).length;
+        return (
+          <section key={group.id} id={`env-${group.id}`} className="md-card env-group">
+            <div className="env-group__header">
+              <div className="env-group__title-row">
+                <h2 className="env-group__title">{group.label}</h2>
+                <span className="env-group__count">
+                  {setCount} of {group.variables.length} set
                 </span>
-                <span style={{ fontSize: '0.8125rem', color: 'var(--md-on-surface-variant)' }}>
-                  {variable.description}
-                </span>
-                <input
-                  type="password"
-                  autoComplete="off"
-                  placeholder={variable.set ? 'Set a new value to replace' : 'Not set'}
-                  value={draft[variable.name] ?? ''}
-                  onChange={(event) =>
-                    setDraft((current) => ({ ...current, [variable.name]: event.target.value }))
-                  }
-                  style={{
-                    font: 'inherit',
-                    padding: '0.5rem 0.75rem',
-                    borderRadius: 'var(--radius-sm)',
-                    border: '1px solid var(--md-outline-variant)',
-                    background: 'var(--md-surface)',
-                    color: 'var(--md-on-surface)',
-                  }}
-                />
-              </label>
-            ))}
-          </div>
-        </section>
-      ))}
+              </div>
+              {group.description ? (
+                <p className="env-group__description">{group.description}</p>
+              ) : null}
+            </div>
 
-      <div>
+            <div className="env-group__list">
+              {group.variables.map((variable) => {
+                const inputId = `env-input-${variable.name}`;
+                return (
+                  <div key={variable.name} className="env-var">
+                    <div className="env-var__head">
+                      <label htmlFor={inputId} className="env-var__name">
+                        {variable.name}
+                      </label>
+                      <span className="env-var__pill" data-set={variable.set}>
+                        {variable.set ? 'set' : 'not set'}
+                      </span>
+                      {variable.live ? <span className="env-var__live">live</span> : null}
+                    </div>
+
+                    <p className="env-var__description">{variable.description}</p>
+
+                    {variable.howToGet ? (
+                      <div className="env-var__guide">
+                        <span className="env-var__guide-label">Where to find / generate</span>
+                        <p className="env-var__guide-text">{variable.howToGet}</p>
+                        {variable.example || variable.docsUrl ? (
+                          <div className="env-var__meta">
+                            {variable.example ? (
+                              <span className="env-var__example">
+                                Example: <code>{variable.example}</code>
+                              </span>
+                            ) : null}
+                            {variable.docsUrl ? (
+                              <a
+                                href={variable.docsUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="env-var__link"
+                              >
+                                {variable.docsLabel ?? 'Open console'} ↗
+                              </a>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    <input
+                      id={inputId}
+                      className="env-var__input"
+                      type="password"
+                      autoComplete="off"
+                      placeholder={variable.set ? 'Enter a new value to replace' : 'Not set'}
+                      value={draft[variable.name] ?? ''}
+                      onChange={(event) =>
+                        setDraft((current) => ({ ...current, [variable.name]: event.target.value }))
+                      }
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })}
+
+      <div className="env-save-bar">
+        <span className="env-save-bar__hint">
+          {pendingCount > 0
+            ? `${pendingCount} pending change${pendingCount === 1 ? '' : 's'} ready to save`
+            : 'Enter values above to update environment settings'}
+        </span>
         <button className="md-button" type="button" onClick={onSave} disabled={saving}>
           {saving ? 'Saving…' : 'Save values'}
         </button>

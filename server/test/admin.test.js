@@ -77,10 +77,22 @@ test('GET /api/admin/env lists every group and variable for a signed-in operator
   assert.ok(names.includes('OPENROUTER_API_KEY'));
 
   for (const group of body.groups) {
+    assert.ok(group.id, 'every group has an id');
     assert.ok(group.label, 'every group has a label');
+    assert.ok(
+      typeof group.description === 'string' && group.description.length > 0,
+      `${group.id} has a description`,
+    );
     for (const variable of group.variables) {
       assert.equal(typeof variable.set, 'boolean', `${variable.name} reports set/not-set`);
-      assert.equal(typeof variable.description, 'string');
+      assert.ok(
+        typeof variable.description === 'string' && variable.description.length > 0,
+        `${variable.name} has a description`,
+      );
+      assert.ok(
+        typeof variable.howToGet === 'string' && variable.howToGet.length > 0,
+        `${variable.name} has howToGet instructions`,
+      );
       assert.equal(typeof variable.live, 'boolean');
     }
   }

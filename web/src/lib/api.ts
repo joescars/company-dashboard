@@ -30,13 +30,17 @@ export interface AuthStatus {
 export interface EnvVariable {
   name: string;
   description: string;
+  howToGet: string;
+  example?: string;
+  docsUrl?: string;
+  docsLabel?: string;
   set: boolean;
   live: boolean;
   required?: boolean;
 }
 
 export interface EnvGroup {
-  key: string;
+  id: string;
   label: string;
   description: string;
   variables: EnvVariable[];
