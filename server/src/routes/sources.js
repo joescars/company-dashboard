@@ -372,5 +372,20 @@ function summarizeErrors(result) {
   if (result.errors && typeof result.errors === 'object' && Object.keys(result.errors).length) {
     return Object.values(result.errors).join('; ').slice(0, 500);
   }
-  return result.error || 'source fetch produced no successful section';
+  if (result.error) {
+    return String(result.error).slice(0, 500);
+  }
+  if (result.sections && typeof result.sections === 'object') {
+    const unique = [
+      ...new Set(
+        Object.values(result.sections)
+          .filter((section) => section && section.ok === false && section.error)
+          .map((section) => String(section.error)),
+      ),
+    ];
+    if (unique.length > 0) {
+      return unique.join('; ').slice(0, 500);
+    }
+  }
+  return 'source fetch produced no successful section';
 }

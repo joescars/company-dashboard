@@ -31,8 +31,13 @@ import { DataTable, SectionError, Sparkline, Stat } from './SourceCard.js';
  */
 
 /** Shared per-section error rendering: every panel shows what was lost. */
-function sectionFailure(label: string, error: string) {
-  return <SectionError>{label}: {error}</SectionError>;
+function sectionFailure(label: string, error: unknown) {
+  const detail = typeof error === 'string' ? error : error ? String(error) : 'request failed';
+  return (
+    <SectionError>
+      {label}: {detail}
+    </SectionError>
+  );
 }
 
 /* ------------------------------- Azure ------------------------------- */

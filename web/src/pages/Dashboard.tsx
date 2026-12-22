@@ -24,6 +24,7 @@ import {
   relativeTime,
 } from '../lib/format.js';
 import { type HeaderRefreshAction } from '../components/AppShell.js';
+import { ErrorBoundary } from '../components/ErrorBoundary.js';
 import { SourceCard, type CardStatus } from '../components/SourceCard.js';
 import {
   AdSensePanel,
@@ -132,25 +133,42 @@ export function Dashboard({
       try {
         const result = await refreshSource(key, csrfToken);
         if (!mounted.current) return;
-        setStates((previous) => ({
-          ...previous,
-          [key]: {
-            status: 'ready',
-            refreshing: false,
-            envelope: {
-              source: key,
-              enabled: true,
-              health: result.health,
-              snapshot:
-                result.data && result.fetchedAt
-                  ? { id: result.snapshotId ?? 0, fetchedAt: result.fetchedAt, payload: result.data }
-                  : null,
-              data: result.data,
-              fetchedAt: result.fetchedAt,
-              sameTimeYesterday: result.sameTimeYesterday ?? null,
-            } as SourceEnvelope<unknown>,
-          },
-        }));
+        setStates((previous) => {
+          const prevEnvelope = previous[key]?.envelope;
+          // On a failed refresh (502), preserve the last cached good snapshot
+          // if we already had one on screen so a transient API error doesn't
+          // wipe out previously loaded metrics.
+          const keepPreviousData = !result.ok && Boolean(prevEnvelope?.data);
+          const nextData = keepPreviousData ? prevEnvelope!.data : result.data;
+          const nextFetchedAt = keepPreviousData
+            ? prevEnvelope!.fetchedAt
+            : result.fetchedAt;
+          const nextSnapshot = keepPreviousData
+            ? prevEnvelope!.snapshot
+            : result.data && result.fetchedAt
+              ? { id: result.snapshotId ?? 0, fetchedAt: result.fetchedAt, payload: result.data }
+              : null;
+
+          return {
+            ...previous,
+            [key]: {
+              status: 'ready',
+              refreshing: false,
+              error: result.ok ? undefined : (result.message ?? undefined),
+              envelope: {
+                source: key,
+                enabled: true,
+                health: result.health,
+                snapshot: nextSnapshot,
+                data: nextData,
+                fetchedAt: nextFetchedAt,
+                sameTimeYesterday: keepPreviousData
+                  ? (prevEnvelope!.sameTimeYesterday ?? null)
+                  : (result.sameTimeYesterday ?? null),
+              } as SourceEnvelope<unknown>,
+            },
+          };
+        });
       } catch (error) {
         if (!mounted.current) return;
         setStates((previous) => ({
@@ -353,7 +371,13 @@ export function Dashboard({
                 onRefresh={() => void refreshOne(key)}
                 subtitle={periodFor(state?.envelope?.data) ?? subtitleFor(key)}
               >
-                {renderPanel(key, state?.envelope?.data)}
+                <ErrorBoundary
+                  inline
+                  label={title}
+                  resetKey={state?.envelope?.fetchedAt ?? state?.status}
+                >
+                  {renderPanel(key, state?.envelope?.data)}
+                </ErrorBoundary>
               </SourceCard>
             );
           })}
@@ -924,9 +948,9 @@ function payloadIsPartial(payload: unknown): boolean {
 function stateError(state: SourceState | undefined): string | null {
   if (!state?.envelope) return null;
   const health = state.envelope.health;
-  if (health.lastError) return health.lastError;
-  const payload = state.envelope.data as { errors?: Record<string, string> } | null;
-  const messages = payload?.errors ? Object.values(payload.errors) : [];
+  if (health?.lastError) return String(health.lastError);
+  const payload = state.envelope.data as { errors?: Record<string, unknown> } | null;
+  const messages = payload?.errors ? Object.values(payload.errors).filter(Boolean).map(String) : [];
   return messages.length > 0 ? messages.join(' · ') : null;
 }
 

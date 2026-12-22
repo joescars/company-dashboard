@@ -444,13 +444,17 @@ export async function refreshSource<K extends SourceKey>(
     signal,
     headers: { 'x-csrf-token': csrfToken, Accept: 'application/json' },
   });
-  const body = (await response.json().catch(() => ({}))) as RefreshResult<SourcePayloadMap[K]>;
-  // A 502 still carries a usable envelope (health + per-section errors), so it
-  // is returned rather than thrown: the tile shows what failed, not a dead tile.
-  if (response.status === 503) {
-    throw new Error(body.message ?? 'source is not configured');
+  const body = (await response.json().catch(() => ({}))) as Partial<
+    RefreshResult<SourcePayloadMap[K]>
+  >;
+  // A 502 from our own route still carries a usable envelope (health +
+  // per-section errors), so return it rather than throwing. Any other non-2xx
+  // response (401, 403 CSRF, 500, 503, 504 proxy error) or a body missing a
+  // health object must throw so callers never overwrite state with a broken shape.
+  if ((!response.ok && response.status !== 502) || !body.health) {
+    throw new Error(body.message ?? body.error ?? `refresh failed: HTTP ${response.status}`);
   }
-  return body;
+  return body as RefreshResult<SourcePayloadMap[K]>;
 }
 
 

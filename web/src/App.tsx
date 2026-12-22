@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { AppShell, type HeaderRefreshAction } from './components/AppShell.js';
+import { ErrorBoundary } from './components/ErrorBoundary.js';
 import { useAuth } from './hooks/useAuth.js';
 import { useConfig } from './hooks/useConfig.js';
 import { usePath } from './lib/router.js';
@@ -85,7 +86,9 @@ export function App() {
   if (path === '/admin') {
     return (
       <AppShell {...shellProps}>
-        <AdminEnv csrfToken={auth.csrfToken} />
+        <ErrorBoundary label="Environment" resetKey={path}>
+          <AdminEnv csrfToken={auth.csrfToken} />
+        </ErrorBoundary>
       </AppShell>
     );
   }
@@ -93,18 +96,22 @@ export function App() {
   if (path === '/keywords') {
     return (
       <AppShell {...shellProps}>
-        <Keywords config={config} onRefreshActionChange={setRefreshAction} />
+        <ErrorBoundary label="Keywords" resetKey={path}>
+          <Keywords config={config} onRefreshActionChange={setRefreshAction} />
+        </ErrorBoundary>
       </AppShell>
     );
   }
 
   return (
     <AppShell {...shellProps}>
-      <Dashboard
-        config={config}
-        csrfToken={auth.csrfToken}
-        onRefreshActionChange={setRefreshAction}
-      />
+      <ErrorBoundary label="Dashboard" resetKey={path}>
+        <Dashboard
+          config={config}
+          csrfToken={auth.csrfToken}
+          onRefreshActionChange={setRefreshAction}
+        />
+      </ErrorBoundary>
     </AppShell>
   );
 }
