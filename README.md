@@ -1,140 +1,82 @@
 # Company Dashboard
 
-A self-hosted dashboard that pulls a company's key web metrics into one view: **site
-traffic, search rank positions, ad revenue, and AI spend**. It is company-agnostic — the
-company name, branding, and every integration ID are configuration, so any organization
-using the same services can run its own instance from the same image.
+A self-hosted, single-pane dashboard for your site's **traffic, search performance, ad revenue, AI spend, and Cloudflare edge telemetry**.
 
-It ships as a **Docker image**: pull the image, set your `.env`, run the container. No
-Node install, no build step, no source checkout.
+Built to be **configured, not forked** — company name, branding, accent color, and every integration come from one `.env` file. Pull the Docker image, drop in the credentials for the services you use, and run.
 
-## What it aggregates
+![Company Dashboard overview (light theme)](docs/screenshots/dashboard-light.png)
 
-| Category | Source |
-|---|---|
-| Site traffic | **Google Analytics 4** |
-| Site traffic | **Simple Analytics** |
-| Search rank positions | **Google Search Console** |
-| Ad revenue | **Google AdSense** |
-| AI spend | **Azure (Foundry / Cost Management)** |
-| AI spend | **OpenRouter** |
-| Edge, security & serverless | **Cloudflare (Edge traffic, WAF, Workers & Pages)** |
+## Why use it
 
-Every source is **optional**. An instance enables only the sources it has credentials for;
-the others are simply not shown. A company that runs no ads has no AdSense tile.
+- **Today vs. Yesterday at a glance** — Headline progress rings compare today's visitors, page views, search clicks, and ad revenue against yesterday, plus a month-to-date net summary (`Ad revenue − AI spend`).
+- **Modular by default** — Every integration is optional. Configure only what you use; unconfigured sources stay hidden, and one failing upstream API never blanks the page.
+- **Fast, honest numbers** — Backed by a local SQLite snapshot cache with 10-minute auto-refresh, on-demand refresh, period toggles (`Today` / `Yesterday` / `28d`–`30d`), and `TIMEZONE`-aware daily windows.
+- **Private & self-hosted** — Runs behind Google OAuth (`ADMIN_EMAILS` allowlist). Billing figures and Search Console query rows never leave your host.
+- **Light & dark Material 3 themes** — Adapts to your brand's `COMPANY_THEME_ACCENT` color.
 
-## Highlights
+![Company Dashboard overview (dark theme)](docs/screenshots/dashboard-dark.png)
 
-- **Today vs. Yesterday headline strip** with circular progress rings for visitors, page
-  views, search clicks, and ad revenue (turning green once today beats yesterday).
-- **Period toggles** (`Today` / `Yesterday` / `28d`–`30d`) on GA4, Search Console, and
-  AdSense cards to switch between daily snapshots and trailing totals.
-- **Auto-refresh** every 10 minutes while the tab is open, plus on-demand **Refresh** /
-  **Refresh all** actions backed by a local SQLite snapshot cache.
-- **Time zone aware** reporting windows via `TIMEZONE` so "Today" and "Yesterday" roll
-  over at your local midnight rather than UTC.
-- **Light & dark themes** with configurable Material 3 accent color and a built-in
-  **Environment** view (`/admin`) to inspect configured variables without exposing values.
+## Supported sources
 
-## Design goals
-
-- **Configurable, not forked.** Company name, branding, and all per-source IDs come from
-  environment variables. Nothing company-specific is hardcoded into the image.
-- **Deploy by pulling an image.** The supported install is: pull → configure `.env` → run.
-- **One page, many sources, degrade per tile.** The overview fans out to every enabled
-  source in parallel; one failing API never blanks the dashboard.
-- **Honest numbers.** Each tile carries a freshness label and distinguishes *actual billed*
-  from *estimated*, per the lag of each provider's reporting.
-- **Self-hosted and private.** Billing and raw query data stay on your machine; access is
-  behind login.
+| Category | Source | Required env vars |
+|---|---|---|
+| **Site traffic** | Google Analytics 4 | `GOOGLE_SERVICE_ACCOUNT_JSON_BASE64`, `GA4_PROPERTY_ID` |
+| **Site traffic** | Simple Analytics | `SIMPLE_ANALYTICS_API_KEY`, `SIMPLE_ANALYTICS_SITE` |
+| **Search** | Google Search Console | `GOOGLE_SERVICE_ACCOUNT_JSON_BASE64`, `GSC_SITE_URL` |
+| **Ad revenue** | Google AdSense | `ADSENSE_REFRESH_TOKEN`, `ADSENSE_ACCOUNT_ID` |
+| **AI spend** | Azure (Foundry / Cost Management) | `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_IDS` |
+| **AI spend** | OpenRouter | `OPENROUTER_API_KEY` (`OPENROUTER_MANAGEMENT_KEY` optional) |
+| **Edge & infra** | Cloudflare (Traffic, Web Analytics, WAF, Workers & Pages) | `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ZONE_ID` and/or `CLOUDFLARE_ACCOUNT_ID` |
 
 ## Quick start (Docker)
 
 ```sh
-# 1. Get the env template and fill it in (company name, IDs, credentials).
+# 1. Download the env template and configure your branding, login, and sources
 curl -fsSLO https://raw.githubusercontent.com/joescars/company-dashboard/main/.env.example
 cp .env.example .env
-$EDITOR .env                 # set COMPANY_NAME and the sources you have
+$EDITOR .env
 chmod 600 .env
 
-# 2. Run the published image (replace OWNER with the publishing org/user).
+# 2. Start the container
 docker run -d --name company-dashboard \
   --env-file .env \
   -p 8080:8080 \
   -v company-dashboard-data:/app/data \
   --restart unless-stopped \
-  ghcr.io/OWNER/company-dashboard:latest
-
-# 3. Open http://localhost:8080 and sign in with an address in ADMIN_EMAILS.
+  ghcr.io/joescars/company-dashboard:latest
 ```
 
-### docker compose
+Open **http://localhost:8080** and sign in with an email listed in `ADMIN_EMAILS`.
+
+### Docker Compose
 
 ```yaml
 services:
   dashboard:
-    image: ghcr.io/OWNER/company-dashboard:latest
+    image: ghcr.io/joescars/company-dashboard:latest
     env_file: .env
     ports: ["8080:8080"]
     volumes: ["dashboard-data:/app/data"]
     restart: unless-stopped
+
 volumes:
   dashboard-data:
 ```
 
-## Configuration
+## Configuration & built-in setup guides
 
-All configuration is environment variables. `.env.example` documents every one, and
-**[docs/CREDENTIALS.md](docs/CREDENTIALS.md)** is a step-by-step guide to obtaining each
-credential (where to click, what the IDs look like, and what permissions to grant).
+All settings live in environment variables (documented in [`.env.example`](.env.example) and the step-by-step **[Credentials Guide](docs/CREDENTIALS.md)**):
 
-- **Company + branding:** `COMPANY_NAME`, `COMPANY_SITE_URL`, `COMPANY_LOGO_URL`,
-  `COMPANY_THEME_ACCENT`.
-- **Time zone:** `TIMEZONE` (IANA name such as `America/New_York`; defaults to `TZ` or
-  `UTC`) so daily "Today" / "Yesterday" windows match your local day.
-- **Per-source IDs:** e.g. `GA4_PROPERTY_ID`, `GSC_SITE_URL`, `ADSENSE_ACCOUNT_ID`,
-  `SIMPLE_ANALYTICS_SITE`, `AZURE_RESOURCE_IDS`.
-- **Credentials:** OAuth client, Google service-account JSON (base64), AdSense OAuth
-  refresh token, Azure service principal, OpenRouter keys, Simple Analytics key.
-- **Enable/disable a source:** leave its variables blank to hide it, or set
-  `SOURCES_ENABLED` explicitly.
+- **Minimum to boot & sign in:** `COMPANY_NAME`, `SESSION_SECRET` (`openssl rand -hex 32`), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_CALLBACK_URL`, and `ADMIN_EMAILS`.
+- **Optional branding & timezone:** `COMPANY_SITE_URL`, `COMPANY_LOGO_URL`, `COMPANY_THEME_ACCENT`, and `TIMEZONE` (e.g. `America/New_York`).
+- **Write-only Environment page (`/admin`):** Inspect which variables are configured and follow inline setup guides — with direct console links and format examples — without ever exposing existing secret values.
 
-### Which credentials do I need?
-
-| Source | Credentials required |
-|---|---|
-| Login (all setups) | Google OAuth client — `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_CALLBACK_URL`, `ADMIN_EMAILS` |
-| Search Console | Service account + `GSC_SITE_URL` |
-| Google Analytics 4 | Service account + `GA4_PROPERTY_ID` |
-| AdSense | OAuth refresh token (`ADSENSE_REFRESH_TOKEN`, via `scripts/adsense-oauth-setup.mjs`) + `ADSENSE_ACCOUNT_ID` |
-| Simple Analytics | `SIMPLE_ANALYTICS_API_KEY` + `SIMPLE_ANALYTICS_SITE` |
-| Azure | Service principal + `AZURE_SUBSCRIPTION_ID` + `AZURE_RESOURCE_IDS` |
-| OpenRouter | `OPENROUTER_API_KEY` (management key optional) |
-| Cloudflare | `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ZONE_ID` and/or `CLOUDFLARE_ACCOUNT_ID` (`CLOUDFLARE_PAGES_PROJECTS` optional) |
-
-Plus, always: `SESSION_SECRET` (generate with `openssl rand -hex 32`).
-
-Each credential is obtained differently and the details matter — a service account must be
-*granted access* per property, not just created. See
-**[docs/CREDENTIALS.md](docs/CREDENTIALS.md)** for the full walkthrough, and for the
-troubleshooting table covering the usual failures (redirect loops, `redirect_uri_mismatch`,
-a tile that stays empty because a role is missing).
-
-## Privacy
-
-Search Console query data can contain personal names. Raw query rows are cached locally
-only (in the container's `data/` volume) and are never committed or published; only
-filtered aggregates are shown.
+![Built-in Environment configuration page with inline setup guides](docs/screenshots/environment.png)
 
 ## Development
 
-Source checkout and local build are supported for contributors; see `CONTRIBUTING.md`.
-End users should not need to build.
-
-**Releasing:** images are published by GitHub Actions — pushing a release tag builds
-multi-arch (linux/amd64 + linux/arm64) images and pushes them to GHCR. There is no
-local/manual image build in the release path.
+Contributors can run and test locally; see [CONTRIBUTING.md](CONTRIBUTING.md). Multi-arch (`linux/amd64` + `linux/arm64`) images are built and published automatically to GHCR on release tags.
 
 ## License
 
-See `LICENSE`.
+MIT — see [LICENSE](LICENSE).
