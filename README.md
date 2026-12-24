@@ -73,6 +73,14 @@ All settings live in environment variables (documented in [`.env.example`](.env.
 
 ![Built-in Environment configuration page with inline setup guides](docs/screenshots/environment.png)
 
+## Proactive alerts & daily digest
+
+Set `ALERT_WEBHOOK_URL` to receive proactive notifications over Discord, Slack, ntfy, or any generic JSON webhook (auto-detected from hostname, or overridden with `ALERT_WEBHOOK_FORMAT`):
+
+- **Threshold & health alerts** — Cloudflare WAF spikes (`ALERT_WAF_SPIKE_MULTIPLIER`, `ALERT_WAF_MIN_EVENTS`), OpenRouter low credits (`ALERT_OPENROUTER_MIN_CREDITS`) and monthly budget (`ALERT_OPENROUTER_MONTHLY_BUDGET`), AdSense health alerts, and consecutive source poll failures (`ALERT_SOURCE_FAIL_STREAK`), with per-rule cooldowns (`ALERT_COOLDOWN_MINUTES`, default `360`).
+- **Daily morning digest** — Set `DIGEST_HOUR` (`0`–`23` in `TIMEZONE`) to receive one daily summary of yesterday’s Visitors, Page views, Search clicks, Ad revenue, Net MTD, and Cloudflare WAF blocks.
+- **Test button** — Once `ALERT_WEBHOOK_URL` is configured, `/admin` shows a **Send test alert** button in the Alerts & daily digest section.
+
 ## iPhone widget (Scriptable)
 
 You can display the dashboard's top headline stats (Visitors, Page views, Search clicks, Ad revenue, AI spend, pace vs. yesterday, and Net MTD) on your iPhone Home Screen using the free **Scriptable** app — without disabling Google OAuth on the dashboard.

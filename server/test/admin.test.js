@@ -190,3 +190,71 @@ test('POST /api/admin/env clears a variable when given an empty string', async (
 
   delete process.env.SIMPLE_ANALYTICS_SITE;
 });
+
+test('POST /api/admin/alerts/test requires CSRF and returns 503 when unconfigured', async () => {
+  delete process.env.ALERT_WEBHOOK_URL;
+  const { csrf, cookie } = signIn();
+
+  const noCsrf = await fetch(`${base}/api/admin/alerts/test`, {
+    method: 'POST',
+    headers: { cookie },
+  });
+  assert.equal(noCsrf.status, 403);
+  assert.equal((await noCsrf.json()).error, 'invalid_csrf_token');
+
+  const unconfigured = await fetch(`${base}/api/admin/alerts/test`, {
+    method: 'POST',
+    headers: { 'x-csrf-token': csrf, cookie },
+  });
+  assert.equal(unconfigured.status, 503);
+  const body = await unconfigured.json();
+  assert.equal(body.ok, false);
+  assert.equal(body.error, 'alerts_not_configured');
+});
+
+test('POST /api/admin/alerts/test sends a test alert and reports ok or error without leaking URL', async () => {
+  const { createServer } = await import('node:http');
+  let received = null;
+  let respondStatus = 200;
+  const webhookServer = createServer((req, res) => {
+    let raw = '';
+    req.on('data', (chunk) => {
+      raw += chunk;
+    });
+    req.on('end', () => {
+      received = { method: req.method, path: req.url, body: JSON.parse(raw) };
+      res.writeHead(respondStatus);
+      res.end('ok');
+    });
+  });
+  await new Promise((resolve) => webhookServer.listen(0, '127.0.0.1', resolve));
+  const secretPath = '/hook-secret-123';
+  process.env.ALERT_WEBHOOK_URL = `http://127.0.0.1:${webhookServer.address().port}${secretPath}`;
+
+  try {
+    const { csrf, cookie } = signIn();
+    const okRes = await fetch(`${base}/api/admin/alerts/test`, {
+      method: 'POST',
+      headers: { 'x-csrf-token': csrf, cookie },
+    });
+    assert.equal(okRes.status, 200);
+    assert.deepEqual(await okRes.json(), { ok: true });
+    assert.equal(received.method, 'POST');
+    assert.equal(received.path, secretPath);
+    assert.equal(received.body.event, 'test');
+
+    respondStatus = 500;
+    const failRes = await fetch(`${base}/api/admin/alerts/test`, {
+      method: 'POST',
+      headers: { 'x-csrf-token': csrf, cookie },
+    });
+    assert.equal(failRes.status, 200);
+    const failBody = await failRes.json();
+    assert.equal(failBody.ok, false);
+    assert.ok(failBody.error.includes('500'));
+    assert.ok(!failBody.error.includes(secretPath), 'webhook URL must not leak in error');
+  } finally {
+    delete process.env.ALERT_WEBHOOK_URL;
+    webhookServer.close();
+  }
+});

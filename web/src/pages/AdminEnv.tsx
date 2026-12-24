@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-import { fetchEnvManifest, saveEnvValues, type EnvManifest } from '../lib/api.js';
+import { fetchEnvManifest, saveEnvValues, sendTestAlert, type EnvManifest } from '../lib/api.js';
 
 type LoadState =
   | { status: 'loading' }
@@ -23,6 +23,10 @@ export function AdminEnv({ csrfToken }: { csrfToken: string }) {
     null,
   );
   const [error, setError] = useState<string | null>(null);
+  const [testingAlert, setTestingAlert] = useState(false);
+  const [testAlertResult, setTestAlertResult] = useState<{ ok: boolean; message: string } | null>(
+    null,
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -58,6 +62,23 @@ export function AdminEnv({ csrfToken }: { csrfToken: string }) {
       setError((err as Error).message);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const onSendTestAlert = async () => {
+    setTestingAlert(true);
+    setTestAlertResult(null);
+    try {
+      const response = await sendTestAlert(csrfToken);
+      if (response.ok) {
+        setTestAlertResult({ ok: true, message: 'Test alert sent.' });
+      } else {
+        setTestAlertResult({ ok: false, message: response.error ?? 'Failed to send test alert.' });
+      }
+    } catch (err) {
+      setTestAlertResult({ ok: false, message: (err as Error).message });
+    } finally {
+      setTestingAlert(false);
     }
   };
 
@@ -116,6 +137,9 @@ export function AdminEnv({ csrfToken }: { csrfToken: string }) {
 
       {state.manifest.groups.map((group) => {
         const setCount = group.variables.filter((variable) => variable.set).length;
+        const webhookSet =
+          group.id === 'alerts' &&
+          group.variables.some((variable) => variable.name === 'ALERT_WEBHOOK_URL' && variable.set);
         return (
           <section key={group.id} id={`env-${group.id}`} className="md-card env-group">
             <div className="env-group__header">
@@ -127,6 +151,28 @@ export function AdminEnv({ csrfToken }: { csrfToken: string }) {
               </div>
               {group.description ? (
                 <p className="env-group__description">{group.description}</p>
+              ) : null}
+              {webhookSet ? (
+                <div style={{ display: 'grid', gap: '0.5rem', marginTop: '0.25rem' }}>
+                  <div>
+                    <button
+                      className="md-button"
+                      type="button"
+                      onClick={onSendTestAlert}
+                      disabled={testingAlert}
+                    >
+                      {testingAlert ? 'Sending test alert…' : 'Send test alert'}
+                    </button>
+                  </div>
+                  {testAlertResult ? (
+                    <p
+                      role={testAlertResult.ok ? 'status' : 'alert'}
+                      className={`env-alert ${testAlertResult.ok ? 'env-alert--success' : 'env-alert--error'}`}
+                    >
+                      {testAlertResult.message}
+                    </p>
+                  ) : null}
+                </div>
               ) : null}
             </div>
 

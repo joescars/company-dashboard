@@ -535,6 +535,20 @@ export async function saveEnvValues(
   );
 }
 
+export async function sendTestAlert(
+  csrfToken: string,
+): Promise<{ ok: boolean; error?: string }> {
+  return json<{ ok: boolean; error?: string }>(
+    await fetch('/api/admin/alerts/test', {
+      method: 'POST',
+      headers: {
+        'x-csrf-token': csrfToken,
+        Accept: 'application/json',
+      },
+    }),
+  );
+}
+
 /* ------------------------------------------------------------------ *
  * Search Console keyword explorer
  * ------------------------------------------------------------------ */

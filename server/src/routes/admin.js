@@ -1,6 +1,7 @@
 import { Router } from 'express';
 
 import { ENV_VARIABLES, knownVariableNames, manifestStatus } from '../lib/env-manifest.js';
+import { sendWebhook } from '../lib/notifier.js';
 import { requireOperator } from '../middleware/auth.js';
 
 /**
@@ -15,7 +16,7 @@ import { requireOperator } from '../middleware/auth.js';
  * (the whole manifest, currently) still need a restart to take effect, so the
  * response says which names are now pending a restart.
  */
-export function adminRouter() {
+export function adminRouter({ config, fetchImpl } = {}) {
   const router = Router();
   const known = knownVariableNames();
 
@@ -74,6 +75,33 @@ export function adminRouter() {
       restartRequired,
       note: 'Applied to the running process. Restart the container to persist across deployments.',
     });
+  });
+
+  router.post('/alerts/test', async (_req, res) => {
+    const url = String(process.env.ALERT_WEBHOOK_URL ?? '').trim();
+    if (!url) {
+      return res.status(503).json({
+        ok: false,
+        error: 'alerts_not_configured',
+        message: 'Set ALERT_WEBHOOK_URL to enable alerts.',
+      });
+    }
+
+    const result = await sendWebhook({
+      url,
+      format: process.env.ALERT_WEBHOOK_FORMAT || 'auto',
+      title: 'Test alert',
+      message: 'Webhook alerts are configured and working.',
+      severity: 'info',
+      event: 'test',
+      companyName: config?.companyName || process.env.COMPANY_NAME || 'Company Dashboard',
+      fetchImpl,
+    });
+
+    if (result.ok) {
+      return res.json({ ok: true });
+    }
+    return res.json({ ok: false, error: result.error });
   });
 
   return router;

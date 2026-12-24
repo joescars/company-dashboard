@@ -60,7 +60,7 @@ export function createApp({ config = loadConfig(), sessionStore, sessionSecret }
   app.use('/api', csrfProtection());
 
   // Operator-only. Write-only by design: reports set/not-set, never values.
-  app.use('/api/admin', adminRouter());
+  app.use('/api/admin', adminRouter({ config }));
 
   // Cached source data and on-demand refreshes. Reads and writes are both
   // auth-guarded; the refresh POST also carries the CSRF token above.

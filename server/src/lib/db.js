@@ -280,3 +280,66 @@ export function getSourceState(handle, source) {
     lastErrorAt: row.last_error_at,
   };
 }
+
+/** Record an alert or daily digest delivery in `alert_history`. */
+export function recordAlertSent(handle, { ruleKey, sentAt, digestDay = null, summary } = {}) {
+  if (!ruleKey) throw new TypeError('recordAlertSent: ruleKey is required');
+
+  const db_ = handle || getDb();
+  const stamp = sentAt || new Date().toISOString();
+  const text = summary === undefined || summary === null ? '' : String(summary);
+  const day = digestDay === undefined || digestDay === null || digestDay === '' ? null : String(digestDay);
+
+  const info = db_
+    .prepare(
+      `INSERT INTO alert_history (rule_key, sent_at, digest_day, summary)
+       VALUES (?, ?, ?, ?)`,
+    )
+    .run(ruleKey, stamp, day, text);
+
+  return {
+    id: Number(info.lastInsertRowid),
+    ruleKey,
+    sentAt: stamp,
+    digestDay: day,
+    summary: text,
+  };
+}
+
+/** Most recent alert row recorded for `ruleKey`, or null when none exists. */
+export function lastAlertForRule(handle, ruleKey) {
+  if (!ruleKey) return null;
+
+  const db_ = handle || getDb();
+  const row = db_
+    .prepare(
+      `SELECT id, rule_key, sent_at, digest_day, summary
+         FROM alert_history
+        WHERE rule_key = ?
+        ORDER BY sent_at DESC, id DESC
+        LIMIT 1`,
+    )
+    .get(ruleKey);
+
+  if (!row) return null;
+
+  return {
+    id: row.id,
+    ruleKey: row.rule_key,
+    sentAt: row.sent_at,
+    digestDay: row.digest_day,
+    summary: row.summary,
+  };
+}
+
+/** Return true if a daily digest row has already been recorded for `digestDay`. */
+export function hasDigestForDay(handle, digestDay) {
+  if (!digestDay) return false;
+
+  const db_ = handle || getDb();
+  const row = db_
+    .prepare('SELECT 1 AS found FROM alert_history WHERE digest_day = ? LIMIT 1')
+    .get(String(digestDay));
+
+  return Boolean(row);
+}

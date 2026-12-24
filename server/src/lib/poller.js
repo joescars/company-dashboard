@@ -1,3 +1,4 @@
+import { evaluateAlertsAndDigest } from './alerts.js';
 import { latestSnapshot } from './db.js';
 import { listEnabledSources, refreshAndStoreSource } from '../routes/sources.js';
 
@@ -30,6 +31,7 @@ export function startSourcePoller(
     env = process.env,
     now = () => new Date(),
     refreshSource = refreshAndStoreSource,
+    evaluateAlerts = evaluateAlertsAndDigest,
     log = console,
   } = {},
 ) {
@@ -37,6 +39,7 @@ export function startSourcePoller(
   let running = false;
   let delayTimer = null;
   let intervalTimer = null;
+  const failStreaks = new Map();
 
   async function runOnce() {
     if (stopped || running) return [];
@@ -62,13 +65,28 @@ export function startSourcePoller(
         }
         try {
           const outcome = await refreshSource(sourceKey, config, { fetchImpl, env, now });
-          results.push({ source: sourceKey, skipped: false, ok: outcome.body?.ok ?? false });
-          if (!outcome.body?.ok && outcome.body?.message) {
+          const ok = outcome.body?.ok ?? false;
+          if (ok) {
+            failStreaks.set(sourceKey, 0);
+          } else {
+            failStreaks.set(sourceKey, (failStreaks.get(sourceKey) ?? 0) + 1);
+          }
+          results.push({ source: sourceKey, skipped: false, ok });
+          if (!ok && outcome.body?.message) {
             log?.warn?.(`[poller] ${sourceKey} refresh failed: ${outcome.body.message}`);
           }
         } catch (error) {
+          failStreaks.set(sourceKey, (failStreaks.get(sourceKey) ?? 0) + 1);
           results.push({ source: sourceKey, skipped: false, ok: false, error: error.message });
           log?.warn?.(`[poller] ${sourceKey} error: ${error.message}`);
+        }
+      }
+
+      if (!stopped && String(env?.ALERT_WEBHOOK_URL ?? '').trim()) {
+        try {
+          await evaluateAlerts(config, { env, now, fetchImpl, failStreaks, log });
+        } catch (error) {
+          log?.warn?.(`[poller] alert evaluation error: ${error.message}`);
         }
       }
     } finally {

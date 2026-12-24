@@ -459,6 +459,95 @@ export const ENV_GROUPS = [
     ],
   },
   {
+    id: 'alerts',
+    label: 'Alerts & daily digest',
+    description:
+      'Optional proactive webhook alerts (Discord, Slack, ntfy, or generic JSON) and daily morning digest summaries evaluated after each background poll. Leave ALERT_WEBHOOK_URL blank to disable.',
+    variables: [
+      {
+        name: 'ALERT_WEBHOOK_URL',
+        description:
+          'Webhook endpoint URL used to send proactive alerts and daily digest summaries. Supports Discord, Slack, ntfy, or any generic JSON endpoint. Never logged or echoed back.',
+        howToGet:
+          'Create an incoming webhook in Discord (Channel Settings → Integrations → Webhooks), Slack (Incoming Webhooks), ntfy (https://ntfy.sh/<your-topic>), or point at your own HTTP endpoint.',
+        example: 'https://ntfy.sh/my-dashboard-alerts',
+        live: true,
+      },
+      {
+        name: 'ALERT_WEBHOOK_FORMAT',
+        description:
+          'Payload format for ALERT_WEBHOOK_URL. Defaults to "auto" (detects discord.com, hooks.slack.com, and ntfy.sh); set explicitly to "discord", "slack", "ntfy", or "json" to override.',
+        howToGet:
+          'Leave blank for automatic detection based on hostname, or enter one of: auto, discord, slack, ntfy, json.',
+        example: 'auto',
+        live: true,
+      },
+      {
+        name: 'ALERT_COOLDOWN_MINUTES',
+        description:
+          'Minimum minutes between repeated notifications for the same alert rule (defaults to 360 = 6 hours). Set to 0 to disable cooldown suppression.',
+        howToGet:
+          'Choose a whole number of minutes (for example, 360 for 6 hours or 1440 for 24 hours).',
+        example: '360',
+        live: true,
+      },
+      {
+        name: 'ALERT_WAF_SPIKE_MULTIPLIER',
+        description:
+          'Trigger a Cloudflare WAF spike alert when 24h events reach this multiple of the ~24h-ago baseline (defaults to 3). Set to 0 to disable.',
+        howToGet:
+          'Enter a positive number such as 3 (3x baseline), or 0 to turn off WAF spike alerts.',
+        example: '3',
+        live: true,
+      },
+      {
+        name: 'ALERT_WAF_MIN_EVENTS',
+        description:
+          'Minimum 24h Cloudflare WAF event count required before a spike alert can fire (defaults to 1000). Prevents noisy alerts on low-traffic baselines.',
+        howToGet:
+          'Enter a whole number matching what you consider a meaningful WAF event volume.',
+        example: '1000',
+        live: true,
+      },
+      {
+        name: 'ALERT_OPENROUTER_MIN_CREDITS',
+        description:
+          'Optional OpenRouter account credit balance floor in USD. Fires an alert when remaining credits drop below this value (requires OPENROUTER_MANAGEMENT_KEY).',
+        howToGet:
+          'Enter a dollar amount such as 10 or 25, or leave blank to disable low-credit alerts.',
+        example: '10',
+        live: true,
+      },
+      {
+        name: 'ALERT_OPENROUTER_MONTHLY_BUDGET',
+        description:
+          'Optional OpenRouter month-to-date spend cap in USD. Fires an alert when MTD usage reaches or exceeds this budget.',
+        howToGet:
+          'Enter a monthly dollar threshold such as 100, or leave blank to disable budget alerts.',
+        example: '100',
+        live: true,
+      },
+      {
+        name: 'ALERT_SOURCE_FAIL_STREAK',
+        description:
+          'Consecutive background poll failures for a source before firing an alert (defaults to 3). Set to 0 to disable.',
+        howToGet:
+          'Enter a positive integer such as 3, or 0 to turn off source failure streak alerts.',
+        example: '3',
+        live: true,
+      },
+      {
+        name: 'DIGEST_HOUR',
+        description:
+          'Optional local hour (0–23 in TIMEZONE) when the daily morning digest of yesterday’s metrics should be sent once per day. Leave blank to disable.',
+        howToGet:
+          'Enter an integer hour from 0 to 23 (for example, 8 for 8:00 AM in your configured TIMEZONE).',
+        example: '8',
+        live: true,
+      },
+    ],
+  },
+  {
     id: 'advanced',
     label: 'Advanced',
     description:
