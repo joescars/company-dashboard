@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   type AdSensePayload,
+  type Annotation,
+  type AnnotationCategory,
   type AzurePayload,
   type CloudflarePayload,
   type Ga4Payload,
@@ -13,19 +15,16 @@ import {
   type SimpleAnalyticsPayload,
   type SourceEnvelope,
   type SourceKey,
+  type SourcesSummary,
+  createAnnotation,
+  deleteAnnotation,
+  fetchAnnotations,
   fetchHistory,
   fetchSource,
+  fetchSourcesSummary,
   refreshSource,
 } from '../lib/api.js';
-import {
-  count,
-  dateTime,
-  money,
-  num,
-  percentFromRatio,
-  position,
-  relativeTime,
-} from '../lib/format.js';
+import { count, dateTime, money, num, percentFromRatio, relativeTime } from '../lib/format.js';
 import { type HeaderRefreshAction } from '../components/AppShell.js';
 import { ErrorBoundary } from '../components/ErrorBoundary.js';
 import { SourceCard, type CardStatus } from '../components/SourceCard.js';
@@ -83,6 +82,14 @@ function readInitialPaceBaseline(): PaceBaseline {
   }
 }
 
+const ANNOTATION_CATEGORIES: { value: AnnotationCategory; label: string }[] = [
+  { value: 'general', label: 'General' },
+  { value: 'ads', label: 'Ads' },
+  { value: 'seo', label: 'SEO' },
+  { value: 'security', label: 'Security' },
+  { value: 'infra', label: 'Infra' },
+];
+
 export function Dashboard({
   config,
   csrfToken,
@@ -93,6 +100,15 @@ export function Dashboard({
   onRefreshActionChange?: (action: HeaderRefreshAction | null) => void;
 }) {
   const [states, setStates] = useState<Record<string, SourceState>>({});
+  const [summaryData, setSummaryData] = useState<SourcesSummary | null>(null);
+  const [annotations, setAnnotations] = useState<Annotation[]>([]);
+  const [notesOpen, setNotesOpen] = useState(false);
+  const [noteDate, setNoteDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [noteLabel, setNoteLabel] = useState('');
+  const [noteCategory, setNoteCategory] = useState<AnnotationCategory>('general');
+  const [noteText, setNoteText] = useState('');
+  const [noteBusy, setNoteBusy] = useState(false);
+  const [noteError, setNoteError] = useState<string | null>(null);
   const [refreshingAll, setRefreshingAll] = useState(false);
   const [paceBaseline, setPaceBaseline] = useState<PaceBaseline>(readInitialPaceBaseline);
   const [historyDays, setHistoryDays] = useState<HistoryDays>(90);
@@ -123,10 +139,53 @@ export function Dashboard({
     };
   }, []);
 
+  const loadSummary = useCallback(() => {
+    fetchSourcesSummary(paceBaseline)
+      .then((data) => {
+        if (mounted.current) setSummaryData(data);
+      })
+      .catch(() => {
+        // Keep the previous summary on transient errors; source cards surface details.
+      });
+  }, [paceBaseline]);
+
+  // Load saved date annotations once on mount.
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchAnnotations(controller.signal)
+      .then((items) => {
+        if (!controller.signal.aborted) setAnnotations(items);
+      })
+      .catch(() => {
+        // Annotations are optional chrome; never block the dashboard.
+      });
+    return () => controller.abort();
+  }, []);
+
+  // Re-fetch the unified summary whenever enabled sources or pace baseline change.
+  useEffect(() => {
+    if (enabledSources.length === 0) {
+      setSummaryData(null);
+      return;
+    }
+    const controller = new AbortController();
+    fetchSourcesSummary(paceBaseline, controller.signal)
+      .then((data) => {
+        if (!controller.signal.aborted) setSummaryData(data);
+      })
+      .catch(() => {
+        // Handled silently; cards still render independently.
+      });
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paceBaseline, enabledSources.map((source) => source.key).join(',')]);
+
   // Initial read is local-only: it returns the most recent stored snapshot and
   // never calls a provider, so opening the page costs nothing upstream.
   useEffect(() => {
-    if (enabledSources.length === 0) return;
+    if (enabledSources.length === 0) {
+      return;
+    }
     let cancelled = false;
 
     for (const { key } of enabledSources) {
@@ -222,6 +281,7 @@ export function Dashboard({
             },
           };
         });
+        loadSummary();
       } catch (error) {
         if (!mounted.current) return;
         setStates((previous) => ({
@@ -234,7 +294,7 @@ export function Dashboard({
         }));
       }
     },
-    [csrfToken],
+    [csrfToken, loadSummary],
   );
 
   const refreshAll = useCallback(async () => {
@@ -306,21 +366,197 @@ export function Dashboard({
     };
   }, [onRefreshActionChange]);
 
-  const monthMtd = useMemo(() => buildMonthMtd(states), [states]);
-  const summary = useMemo(
-    () => buildSummary(states, monthMtd, paceBaseline),
-    [states, monthMtd, paceBaseline],
-  );
   const trafficQuality = useMemo(
     () => buildTrafficQuality(config, states),
     [config, states],
   );
   const baselineShortLabel = paceBaseline === '7d' ? 'same time 7d ago' : 'same time yest.';
 
+  const handleAddAnnotation = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const label = noteLabel.trim();
+    if (!label) {
+      setNoteError('Enter a short label for this note.');
+      return;
+    }
+    setNoteBusy(true);
+    setNoteError(null);
+    try {
+      const created = await createAnnotation(csrfToken, {
+        date: noteDate,
+        label,
+        category: noteCategory,
+        notes: noteText.trim() || undefined,
+      });
+      setAnnotations((prev) =>
+        [created, ...prev].sort((a, b) =>
+          a.date === b.date ? b.id - a.id : b.date.localeCompare(a.date),
+        ),
+      );
+      setNoteLabel('');
+      setNoteText('');
+    } catch (error) {
+      setNoteError((error as Error).message);
+    } finally {
+      setNoteBusy(false);
+    }
+  };
+
+  const handleDeleteAnnotation = async (id: number) => {
+    setNoteError(null);
+    try {
+      await deleteAnnotation(csrfToken, id);
+      setAnnotations((prev) => prev.filter((entry) => entry.id !== id));
+    } catch (error) {
+      setNoteError((error as Error).message);
+    }
+  };
+
+  const summaryItems = summaryData?.items ?? [];
+  const monthSummary = summaryData?.month ?? null;
+  const projectedSummary = useMemo(() => {
+    const projected = monthSummary?.projected;
+    if (!projected || !monthSummary) return null;
+    if (projected.adRevenue === null && projected.net === null) return null;
+    const ads = states.adsense?.envelope?.data as AdSensePayload | null | undefined;
+    const currency =
+      (ads?.sections?.mtd?.ok ? ads.sections.mtd.currency : null) ??
+      (ads?.sections?.daily?.ok ? ads.sections.daily.currency : null) ??
+      (ads?.sections?.summary?.ok ? ads.sections.summary.currency : null) ??
+      'USD';
+    const parts = [
+      projected.adRevenue !== null ? `${money(projected.adRevenue, currency)} ad rev` : null,
+      projected.net !== null
+        ? `${projected.net >= 0 ? '+' : ''}${money(projected.net, currency)} net`
+        : null,
+    ].filter(Boolean);
+    if (parts.length === 0) return null;
+    return {
+      text: `Est. EOM: ${parts.join(' · ')}`,
+      tooltip: `Linear run-rate projection using ${monthSummary.dayOfMonth}/${monthSummary.daysInMonth} days elapsed (${monthSummary.pct}%): MTD × (${monthSummary.daysInMonth} / ${monthSummary.dayOfMonth})`,
+    };
+  }, [monthSummary, states.adsense]);
+
   return (
     <div className="dashboard">
+      {enabledSources.length > 0 ? (
+        <div className="dashboard__toolbar">
+          <button
+            type="button"
+            className="md-button md-button--outlined annotations-toggle"
+            aria-expanded={notesOpen}
+            onClick={() => setNotesOpen((open) => !open)}
+          >
+            Notes{annotations.length > 0 ? ` (${annotations.length})` : ''}
+          </button>
+        </div>
+      ) : null}
 
-      {summary.length > 0 ? (
+      {notesOpen ? (
+        <section className="md-card annotations-drawer" aria-label="Chart event annotations">
+          <div className="annotations-drawer__head">
+            <div>
+              <h2 className="annotations-drawer__title">Notes &amp; annotations</h2>
+              <p className="annotations-drawer__subtitle">
+                Date markers appear as dashed vertical lines on matching daily sparklines.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="md-button md-button--text"
+              onClick={() => setNotesOpen(false)}
+            >
+              Close
+            </button>
+          </div>
+
+          <form className="annotations-form" onSubmit={(event) => void handleAddAnnotation(event)}>
+            <label className="annotations-field">
+              <span>Date</span>
+              <input
+                type="date"
+                value={noteDate}
+                onChange={(event) => setNoteDate(event.target.value)}
+                required
+              />
+            </label>
+            <label className="annotations-field annotations-field--grow">
+              <span>Label</span>
+              <input
+                type="text"
+                maxLength={80}
+                placeholder="e.g. Launched new ad layout"
+                value={noteLabel}
+                onChange={(event) => setNoteLabel(event.target.value)}
+                required
+              />
+            </label>
+            <label className="annotations-field">
+              <span>Category</span>
+              <select
+                value={noteCategory}
+                onChange={(event) => setNoteCategory(event.target.value as AnnotationCategory)}
+              >
+                {ANNOTATION_CATEGORIES.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="annotations-field annotations-field--wide">
+              <span>Details (optional)</span>
+              <input
+                type="text"
+                maxLength={300}
+                placeholder="Optional context"
+                value={noteText}
+                onChange={(event) => setNoteText(event.target.value)}
+              />
+            </label>
+            <button className="md-button" type="submit" disabled={noteBusy}>
+              {noteBusy ? 'Adding…' : 'Add note'}
+            </button>
+          </form>
+
+          {noteError ? (
+            <p role="alert" className="source-card__error source-card__error--inline">
+              {noteError}
+            </p>
+          ) : null}
+
+          {annotations.length === 0 ? (
+            <p className="source-card__note">No annotations yet.</p>
+          ) : (
+            <ul className="annotations-list">
+              {annotations.map((entry) => (
+                <li key={entry.id} className="annotations-list__item">
+                  <div className="annotations-list__meta">
+                    <span className="annotations-list__date">{entry.date}</span>
+                    <span className="annotations-badge" data-category={entry.category}>
+                      {entry.category}
+                    </span>
+                    <strong className="annotations-list__label">{entry.label}</strong>
+                    {entry.notes ? (
+                      <span className="annotations-list__notes">{entry.notes}</span>
+                    ) : null}
+                  </div>
+                  <button
+                    type="button"
+                    className="md-button md-button--text annotations-list__delete"
+                    onClick={() => void handleDeleteAnnotation(entry.id)}
+                    aria-label={`Delete annotation ${entry.label}`}
+                  >
+                    Delete
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      ) : null}
+
+      {summaryItems.length > 0 && monthSummary ? (
         <section className="unified-strip" aria-label="Today and current month summary">
           <div className="unified-strip__header">
             <span className="unified-strip__header-label">Today&apos;s pace</span>
@@ -347,27 +583,27 @@ export function Dashboard({
           </div>
 
           <div className="unified-strip__daily">
-            {summary.map((item) => (
-              <div className="unified-strip__cell" key={item.label}>
+            {summaryItems.map((item) => (
+              <div className="unified-strip__cell" key={item.key}>
                 <div className="unified-strip__today">
                   {item.progress ? (
                     <ProgressRing
                       ratio={item.progress.ratio}
-                      label={`${item.label}: ${item.progress.text}`}
+                      label={`${item.fullLabel}: ${item.progress.text}`}
                       text={item.progress.text}
-                      markerRatio={item.pace?.markerRatio}
-                      markerTitle={item.pace?.tooltip}
+                      markerRatio={item.pace?.markerRatio ?? undefined}
+                      markerTitle={item.pace?.tooltip ?? undefined}
                     />
                   ) : null}
                   <div className="summary-strip__body">
-                    <span className="summary-strip__label">{item.label}</span>
+                    <span className="summary-strip__label">{item.fullLabel}</span>
                     <div className="summary-strip__value-row">
                       <span className="summary-strip__value">{item.value}</span>
                       {item.pace ? (
                         <span
                           className="pace-pill"
                           data-direction={item.pace.direction}
-                          title={item.pace.tooltip}
+                          title={item.pace.tooltip ?? undefined}
                         >
                           {item.pace.deltaText}
                         </span>
@@ -375,7 +611,7 @@ export function Dashboard({
                     </div>
                     {item.pace ? (
                       <>
-                        <span className="summary-strip__hint" title={item.pace.tooltip}>
+                        <span className="summary-strip__hint" title={item.pace.tooltip ?? undefined}>
                           {item.pace.yesterdayValue} {baselineShortLabel}
                         </span>
                         <span className="summary-strip__subhint">{item.hint}</span>
@@ -387,7 +623,7 @@ export function Dashboard({
                 </div>
 
                 {item.mtd ? (
-                  <div className="unified-strip__mtd" title={item.mtd.tooltip}>
+                  <div className="unified-strip__mtd" title={item.mtd.tooltip ?? undefined}>
                     <span className="unified-strip__mtd-label">{item.mtd.label}</span>
                     <span className="unified-strip__mtd-val" data-tone={item.mtd.tone}>
                       {item.mtd.value}
@@ -401,36 +637,36 @@ export function Dashboard({
           <div className="unified-strip__footer">
             <div className="unified-strip__footer-left">
               <span className="unified-strip__month-pill">
-                {monthMtd.monthFullLabel} · Day {monthMtd.dayOfMonth} of {monthMtd.daysInMonth}
+                {monthSummary.label} · Day {monthSummary.dayOfMonth} of {monthSummary.daysInMonth}
               </span>
               <div
                 className="unified-strip__mini-bar"
                 role="progressbar"
-                aria-label={`Month progress ${monthMtd.monthPct}%`}
+                aria-label={`Month progress ${monthSummary.pct}%`}
                 aria-valuemin={0}
                 aria-valuemax={100}
-                aria-valuenow={monthMtd.monthPct}
+                aria-valuenow={monthSummary.pct}
               >
                 <div
                   className="unified-strip__mini-fill"
-                  style={{ width: `${monthMtd.monthPct}%` }}
+                  style={{ width: `${monthSummary.pct}%` }}
                 />
               </div>
-              <span>{monthMtd.monthPct}% through month</span>
+              <span>{monthSummary.pct}% through month</span>
             </div>
             <div className="unified-strip__footer-right">
-              {monthMtd.projected ? (
-                <span className="unified-strip__eom" title={monthMtd.projected.tooltip}>
-                  Est. EOM: {monthMtd.projected.adRevenue} ad rev · {monthMtd.projected.net} net
+              {projectedSummary ? (
+                <span className="unified-strip__eom" title={projectedSummary.tooltip}>
+                  {projectedSummary.text}
                 </span>
               ) : null}
-              {monthMtd.net ? (
+              {monthSummary.net ? (
                 <span
                   className="unified-strip__net"
-                  data-negative={monthMtd.net.negative ? 'true' : undefined}
-                  title={monthMtd.net.tooltip}
+                  data-negative={monthSummary.net.negative ? 'true' : undefined}
+                  title={monthSummary.net.tooltip ?? undefined}
                 >
-                  Net MTD: {monthMtd.net.value} ({monthMtd.net.breakdown})
+                  Net MTD: {monthSummary.net.value} ({monthSummary.net.breakdown})
                 </span>
               ) : null}
             </div>
@@ -493,7 +729,7 @@ export function Dashboard({
                   label={title}
                   resetKey={state?.envelope?.fetchedAt ?? state?.status}
                 >
-                  {renderPanel(key, state?.envelope?.data)}
+                  {renderPanel(key, state?.envelope?.data, annotations)}
                 </ErrorBoundary>
               </SourceCard>
             );
@@ -511,304 +747,7 @@ export function Dashboard({
   );
 }
 
-/* --------------------------- monthly rollup --------------------------- */
-
-type SummaryMtd = {
-  label: string;
-  value: string;
-  tone?: 'good' | 'bad';
-  tooltip?: string;
-};
-
-type MonthMtdData = {
-  monthFullLabel: string;
-  mtdLabel: string;
-  dayOfMonth: number;
-  daysInMonth: number;
-  monthPct: number;
-  visitors?: SummaryMtd;
-  pageviews?: SummaryMtd;
-  clicks?: SummaryMtd;
-  adRevenue?: SummaryMtd;
-  aiSpend?: SummaryMtd;
-  net?: {
-    value: string;
-    breakdown: string;
-    negative: boolean;
-    tooltip: string;
-  };
-  projected?: {
-    adRevenue: string;
-    net: string;
-    tooltip: string;
-  };
-};
-
-/**
- * Current-calendar-month (MTD) metrics extracted from already-loaded source
- * payloads so each cell in the unified strip displays its aligned month-to-date
- * total beneath the daily progress ring.
- */
-function buildMonthMtd(states: Record<string, SourceState>): MonthMtdData {
-  const now = new Date();
-  const year = now.getFullYear();
-  const monthIndex = now.getMonth();
-  const dayOfMonth = now.getDate();
-  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
-  const monthPct = Math.max(1, Math.min(100, Math.round((dayOfMonth / daysInMonth) * 100)));
-  const monthStart = `${year}-${String(monthIndex + 1).padStart(2, '0')}-01`;
-  const monthShort = now.toLocaleDateString(undefined, { month: 'short' });
-  const monthFullLabel = now.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
-  const mtdLabel = `${monthShort} MTD (${dayOfMonth}d)`;
-
-  let visitors: SummaryMtd | undefined;
-  let pageviews: SummaryMtd | undefined;
-  let clicks: SummaryMtd | undefined;
-  let adRevenueMtd: SummaryMtd | undefined;
-  let aiSpendMtd: SummaryMtd | undefined;
-
-  const ga4 = states.ga4?.envelope?.data as Ga4Payload | null | undefined;
-  const ga4Daily = ga4?.sections?.daily?.ok ? ga4.sections.daily : null;
-  const ga4Mtd = ga4Daily?.mtd ?? null;
-  const sa = states.simpleAnalytics?.envelope?.data as SimpleAnalyticsPayload | null | undefined;
-  const saDays = sa?.sections?.daily?.ok ? sa.sections.daily.days : null;
-
-  if (ga4Mtd) {
-    const span = ga4Daily?.mtdPeriod ? periodSpan(ga4Daily.mtdPeriod) : mtdLabel;
-    if (num(ga4Mtd.totalUsers) !== null) {
-      visitors = {
-        label: mtdLabel,
-        value: count(ga4Mtd.totalUsers),
-        tooltip: `Google Analytics 4 · ${span}`,
-      };
-    }
-    if (num(ga4Mtd.screenPageViews) !== null) {
-      pageviews = {
-        label: mtdLabel,
-        value: count(ga4Mtd.screenPageViews),
-        tooltip: `Google Analytics 4 · ${span}`,
-      };
-    }
-  } else if (saDays && saDays.length > 0) {
-    const mtdDays = saDays.filter((day) => day.date >= monthStart);
-    if (mtdDays.length > 0) {
-      const totalVisitors = mtdDays.reduce((sum, day) => sum + (num(day.visitors) ?? 0), 0);
-      const totalPageviews = mtdDays.reduce((sum, day) => sum + (num(day.pageviews) ?? 0), 0);
-      visitors = {
-        label: mtdLabel,
-        value: count(totalVisitors),
-        tooltip: `Simple Analytics · ${mtdLabel}`,
-      };
-      pageviews = {
-        label: mtdLabel,
-        value: count(totalPageviews),
-        tooltip: `Simple Analytics · ${mtdLabel}`,
-      };
-    }
-  }
-
-  const gsc = states.searchConsole?.envelope?.data as SearchConsolePayload | null | undefined;
-  if (gsc?.mtd && num(gsc.mtd.clicks) !== null) {
-    const span = periodSpan({ startDate: gsc.mtd.startDate, endDate: gsc.mtd.endDate });
-    clicks = {
-      label: mtdLabel,
-      value: count(gsc.mtd.clicks),
-      tooltip: `Search Console (${span}) · CTR ${percentFromRatio(gsc.mtd.ctr)} · avg pos ${position(gsc.mtd.position)}`,
-    };
-  }
-
-  const ads = states.adsense?.envelope?.data as AdSensePayload | null | undefined;
-  const adsMtd = ads?.sections?.mtd?.ok ? ads.sections.mtd : null;
-  const adsDaily = ads?.sections?.daily?.ok ? ads.sections.daily : null;
-  const adsSummary = ads?.sections?.summary?.ok ? ads.sections.summary : null;
-  let adRevenueNum: number | null = null;
-  let adCurrency: string | null = null;
-  let adTooltip: string | undefined;
-
-  if (adsMtd && num(adsMtd.estimatedEarnings) !== null) {
-    adRevenueNum = num(adsMtd.estimatedEarnings);
-    adCurrency = adsMtd.currency ?? (adsSummary?.currency ?? null);
-    const span = periodSpan({ startDate: adsMtd.startDate, endDate: adsMtd.endDate });
-    adTooltip =
-      adsMtd.rpm != null
-        ? `AdSense (${span}) · RPM ${money(adsMtd.rpm, adCurrency)}`
-        : `AdSense · ${span}`;
-  } else if (adsDaily) {
-    const rows = (adsDaily.rows ?? adsDaily.days ?? []).filter(
-      (row) => typeof row.date === 'string' && row.date >= monthStart,
-    );
-    if (rows.length > 0) {
-      adRevenueNum = rows.reduce((sum, row) => sum + (num(row.estimatedEarnings) ?? 0), 0);
-      adCurrency = adsDaily.currency ?? adsSummary?.currency ?? null;
-      adTooltip = `AdSense · ${mtdLabel}`;
-    }
-  }
-
-  if (adRevenueNum !== null) {
-    adRevenueMtd = {
-      label: mtdLabel,
-      value: money(adRevenueNum, adCurrency),
-      tooltip: adTooltip,
-    };
-  }
-
-  const azure = states.azure?.envelope?.data as AzurePayload | null | undefined;
-  const azureCost = azure?.sections?.cost?.ok ? azure.sections.cost : null;
-  const or = states.openrouter?.envelope?.data as OpenRouterPayload | null | undefined;
-  const orKey = or?.sections?.key?.ok ? or.sections.key : null;
-  const orActivity = or?.sections?.activity?.ok ? or.sections.activity : null;
-
-  const azureTotal = azureCost ? num(azureCost.total) : null;
-  const orDailyRows = orActivity?.daily ?? orActivity?.points ?? null;
-  const orMtdFromActivity =
-    orDailyRows && orDailyRows.length > 0
-      ? orDailyRows
-          .filter((row) => typeof row.date === 'string' && row.date >= monthStart)
-          .reduce((sum, row) => sum + (num(row.usage) ?? 0), 0)
-      : null;
-  const orTotal = orMtdFromActivity ?? num(orKey?.usageMonthly);
-  const aiSpendNum =
-    azureTotal !== null || orTotal !== null ? (azureTotal ?? 0) + (orTotal ?? 0) : null;
-  const spendCurrency = azureCost?.currency ?? adCurrency ?? 'USD';
-
-  let net: MonthMtdData['net'];
-  if (adRevenueNum !== null) {
-    const billableAiNum = orTotal ?? 0;
-    const netValue = adRevenueNum - billableAiNum;
-    const currency = adCurrency ?? spendCurrency;
-    const formattedNet = `${netValue >= 0 ? '+' : ''}${money(netValue, currency)}`;
-    const revStr = money(adRevenueNum, currency);
-    if (orTotal !== null) {
-      const orStr = money(orTotal, currency);
-      net = {
-        value: formattedNet,
-        breakdown: `Ad rev ${revStr} − OpenRouter ${orStr}`,
-        negative: netValue < 0,
-        tooltip: `${monthFullLabel} MTD: Ad revenue (${revStr}) minus OpenRouter spend (${orStr}); Azure excluded`,
-      };
-    } else {
-      net = {
-        value: formattedNet,
-        breakdown: `Ad rev ${revStr}`,
-        negative: netValue < 0,
-        tooltip: `${monthFullLabel} MTD: Ad revenue (${revStr}); Azure excluded`,
-      };
-    }
-  }
-
-  if (aiSpendNum !== null) {
-    const parts = [
-      azureTotal !== null ? `Azure MTD ${money(azureTotal, spendCurrency)}` : null,
-      orTotal !== null ? `OpenRouter MTD ${money(orTotal, 'USD')}` : null,
-    ].filter(Boolean);
-    aiSpendMtd = {
-      label: mtdLabel,
-      value: money(aiSpendNum, spendCurrency),
-      tooltip: parts.join(' + '),
-    };
-  }
-
-  let projected: MonthMtdData['projected'];
-  if (dayOfMonth >= 3 && adRevenueNum !== null) {
-    const multiplier = daysInMonth / dayOfMonth;
-    const currency = adCurrency ?? spendCurrency;
-    const projAd = adRevenueNum * multiplier;
-    const projNet = (adRevenueNum - (orTotal ?? 0)) * multiplier;
-    const pct = Math.round((dayOfMonth / daysInMonth) * 100);
-    projected = {
-      adRevenue: money(projAd, currency),
-      net: `${projNet >= 0 ? '+' : ''}${money(projNet, currency)}`,
-      tooltip: `Linear run-rate projection using ${dayOfMonth}/${daysInMonth} days elapsed (${pct}%): MTD × (${daysInMonth} / ${dayOfMonth})`,
-    };
-  }
-
-  return {
-    monthFullLabel,
-    mtdLabel,
-    dayOfMonth,
-    daysInMonth,
-    monthPct,
-    visitors,
-    pageviews,
-    clicks,
-    adRevenue: adRevenueMtd,
-    aiSpend: aiSpendMtd,
-    net,
-    projected,
-  };
-}
-
-/* ------------------------------ headline ------------------------------ */
-
-type SummaryPace = {
-  yesterdayValue: string;
-  deltaText: string;
-  direction: 'up' | 'down' | 'flat';
-  markerRatio?: number;
-  tooltip?: string;
-};
-
-type SummaryItem = {
-  label: string;
-  value: string;
-  hint: string;
-  progress?: { ratio: number; text: string };
-  pace?: SummaryPace;
-  mtd?: SummaryMtd;
-};
-
-function progressOf(current: number | null | undefined, previous: number | null | undefined) {
-  const cur = num(current);
-  const prev = num(previous);
-  if (cur === null || prev === null || prev <= 0) return undefined;
-  const ratio = Math.max(0, cur / prev);
-  const pct = Math.round(ratio * 100);
-  return { ratio, text: `${pct}%` };
-}
-
-function paceOf(
-  current: number | null | undefined,
-  sameTimeYesterday: number | null | undefined,
-  fullYesterday: number | null | undefined,
-  formatValue: (value: number) => string,
-  prevFetchedAt?: string | null,
-): SummaryPace | undefined {
-  const cur = num(current);
-  const prev = num(sameTimeYesterday);
-  if (cur === null || prev === null) return undefined;
-
-  let direction: SummaryPace['direction'] = 'flat';
-  let deltaText = '0%';
-  if (prev > 0) {
-    const pct = Math.round(((cur - prev) / prev) * 100);
-    if (pct > 0) {
-      direction = 'up';
-      deltaText = `▲ ${pct}%`;
-    } else if (pct < 0) {
-      direction = 'down';
-      deltaText = `▼ ${Math.abs(pct)}%`;
-    }
-  } else if (cur > 0) {
-    direction = 'up';
-    deltaText = `▲ +${formatValue(cur)}`;
-  }
-
-  const full = num(fullYesterday);
-  const markerRatio =
-    full !== null && full > 0 ? Math.max(0, Math.min(1, prev / full)) : undefined;
-
-  const tooltip = prevFetchedAt
-    ? `Compared to ${formatValue(prev)} at ${dateTime(prevFetchedAt)}`
-    : undefined;
-
-  return {
-    yesterdayValue: formatValue(prev),
-    deltaText,
-    direction,
-    markerRatio,
-    tooltip,
-  };
-}
+/* ---------------------------- progress ring --------------------------- */
 
 function ProgressRing({
   ratio,
@@ -876,191 +815,6 @@ function ProgressRing({
       <span className="progress-ring__text">{text}</span>
     </div>
   );
-}
-
-/**
- * The strip above the tiles. Each entry comes from the payload that is already
- * on the page — it never triggers a fetch, and a source that has no data is
- * simply absent rather than showing a zero that implies "no traffic".
- */
-function buildSummary(
-  states: Record<string, SourceState>,
-  monthMtd: MonthMtdData,
-  baseline: PaceBaseline = 'yesterday',
-): SummaryItem[] {
-  const items: SummaryItem[] = [];
-  const prevFor = (key: SourceKey) =>
-    baseline === '7d'
-      ? states[key]?.envelope?.sameTimeLastWeek
-      : states[key]?.envelope?.sameTimeYesterday;
-
-  const ga4 = states.ga4?.envelope?.data as Ga4Payload | null | undefined;
-  const ga4Prev = prevFor('ga4');
-  const ga4PrevPayload = ga4Prev?.payload as Ga4Payload | null | undefined;
-  const sa = states.simpleAnalytics?.envelope?.data as SimpleAnalyticsPayload | null | undefined;
-  if (ga4?.sections?.daily?.ok) {
-    const prevDaily = ga4PrevPayload?.sections?.daily?.ok ? ga4PrevPayload.sections.daily : null;
-    items.push({
-      label: 'Visitors today',
-      value: count(ga4.sections.daily.today.totalUsers),
-      hint: prevDaily
-        ? `${count(ga4.sections.daily.yesterday.totalUsers)} full yesterday`
-        : `Yesterday: ${count(ga4.sections.daily.yesterday.totalUsers)}`,
-      progress: progressOf(
-        ga4.sections.daily.today.totalUsers,
-        ga4.sections.daily.yesterday.totalUsers,
-      ),
-      pace: paceOf(
-        ga4.sections.daily.today.totalUsers,
-        prevDaily?.today.totalUsers,
-        ga4.sections.daily.yesterday.totalUsers,
-        count,
-        ga4Prev?.fetchedAt,
-      ),
-      mtd: monthMtd.visitors,
-    });
-    items.push({
-      label: 'Page views today',
-      value: count(ga4.sections.daily.today.screenPageViews),
-      hint: prevDaily
-        ? `${count(ga4.sections.daily.yesterday.screenPageViews)} full yesterday`
-        : `Yesterday: ${count(ga4.sections.daily.yesterday.screenPageViews)}`,
-      progress: progressOf(
-        ga4.sections.daily.today.screenPageViews,
-        ga4.sections.daily.yesterday.screenPageViews,
-      ),
-      pace: paceOf(
-        ga4.sections.daily.today.screenPageViews,
-        prevDaily?.today.screenPageViews,
-        ga4.sections.daily.yesterday.screenPageViews,
-        count,
-        ga4Prev?.fetchedAt,
-      ),
-      mtd: monthMtd.pageviews,
-    });
-  } else if (ga4?.sections?.totals?.ok) {
-    items.push({
-      label: 'Sessions',
-      value: count(ga4.sections.totals.sessions),
-      hint: ga4.period ? periodSpan(ga4.period) : 'Google Analytics 4',
-    });
-  } else if (sa?.sections?.summary?.ok) {
-    items.push({
-      label: 'Visitors',
-      value: count(sa.sections.summary.visitors),
-      hint: sa.period ? periodSpan(sa.period) : 'Simple Analytics',
-    });
-  }
-
-  const gsc = states.searchConsole?.envelope?.data as SearchConsolePayload | null | undefined;
-  const gscPrev = prevFor('searchConsole');
-  const gscPrevPayload = gscPrev?.payload as SearchConsolePayload | null | undefined;
-  if (gsc?.daily?.today || gsc?.daily?.yesterday) {
-    const todayClicks = gsc.daily.today ? count(gsc.daily.today.clicks) : 'Pending';
-    const yesterdayClicks = gsc.daily.yesterday ? count(gsc.daily.yesterday.clicks) : 'Pending';
-    const prevTodayClicks =
-      gscPrevPayload?.daily?.today &&
-      gscPrevPayload.daily.todayDate !== gsc.daily.todayDate
-        ? gscPrevPayload.daily.today.clicks
-        : null;
-    const pace = paceOf(
-      gsc.daily.today?.clicks,
-      prevTodayClicks,
-      gsc.daily.yesterday?.clicks,
-      count,
-      gscPrev?.fetchedAt,
-    );
-    items.push({
-      label: 'Search clicks today',
-      value: todayClicks,
-      hint: pace ? `${yesterdayClicks} full yesterday` : `Yesterday: ${yesterdayClicks}`,
-      progress: progressOf(gsc.daily.today?.clicks, gsc.daily.yesterday?.clicks),
-      pace,
-      mtd: monthMtd.clicks,
-    });
-  } else if (gsc?.daily?.latest) {
-    items.push({
-      label: `Search clicks (${shortDate(gsc.daily.latest.date)})`,
-      value: count(gsc.daily.latest.clicks),
-      hint: gsc.daily.previous
-        ? `Prior day: ${count(gsc.daily.previous.clicks)}`
-        : 'Latest available (GSC lag)',
-      progress: progressOf(gsc.daily.latest.clicks, gsc.daily.previous?.clicks),
-    });
-  } else if (gsc?.totals) {
-    items.push({
-      label: 'Search clicks',
-      value: count(gsc.totals.clicks),
-      hint: `CTR ${percentFromRatio(gsc.totals.ctr)} · position ${position(gsc.totals.position)}`,
-    });
-  }
-
-  const ads = states.adsense?.envelope?.data as AdSensePayload | null | undefined;
-  const adsPrev = prevFor('adsense');
-  const adsPrevPayload = adsPrev?.payload as AdSensePayload | null | undefined;
-  const adsDaily = ads?.sections?.daily;
-  const adsSummary = ads?.sections?.summary;
-  if (adsDaily?.ok && (adsDaily.today || adsDaily.yesterday)) {
-    const currency = adsDaily.currency ?? (adsSummary?.ok ? adsSummary.currency : null);
-    const prevAdsDaily = adsPrevPayload?.sections?.daily;
-    const prevSameDayEarnings =
-      prevAdsDaily?.ok &&
-      (prevAdsDaily.today || prevAdsDaily.yesterday) &&
-      (!adsDaily.todayDate || prevAdsDaily.todayDate !== adsDaily.todayDate)
-        ? (prevAdsDaily.today?.estimatedEarnings ?? 0)
-        : null;
-    const fmtMoney = (value: number) => money(value, currency);
-    const fullYesterdayFormatted = adsDaily.yesterday
-      ? money(adsDaily.yesterday.estimatedEarnings, currency)
-      : money(0, currency);
-    const pace = paceOf(
-      adsDaily.today?.estimatedEarnings ?? 0,
-      prevSameDayEarnings,
-      adsDaily.yesterday?.estimatedEarnings,
-      fmtMoney,
-      adsPrev?.fetchedAt,
-    );
-    items.push({
-      label: 'Ad revenue today',
-      value: adsDaily.today ? money(adsDaily.today.estimatedEarnings, currency) : money(0, currency),
-      hint: pace ? `${fullYesterdayFormatted} full yesterday` : `Yesterday: ${fullYesterdayFormatted}`,
-      progress: progressOf(
-        adsDaily.today?.estimatedEarnings ?? 0,
-        adsDaily.yesterday?.estimatedEarnings,
-      ),
-      pace,
-      mtd: monthMtd.adRevenue,
-    });
-  } else if (adsSummary?.ok && adsSummary.estimatedEarnings !== undefined) {
-    items.push({
-      label: 'Ad revenue',
-      value: money(adsSummary.estimatedEarnings, adsSummary.currency),
-      hint: adsSummary.rpm === undefined ? 'Estimated earnings' : `RPM ${money(adsSummary.rpm, adsSummary.currency)}`,
-    });
-  }
-
-  const azure = states.azure?.envelope?.data as AzurePayload | null | undefined;
-  const azureCost = azure?.sections?.cost;
-  const or = states.openrouter?.envelope?.data as OpenRouterPayload | null | undefined;
-  const orKey = or?.sections?.key;
-  const azureTotal = azureCost?.ok ? num(azureCost.total) : null;
-  const orTotal = orKey?.ok ? num(orKey.usage) : null;
-  if (azureTotal !== null || orTotal !== null) {
-    const total = (azureTotal ?? 0) + (orTotal ?? 0);
-    const parts = [
-      azureTotal !== null ? 'Azure' : null,
-      orTotal !== null ? 'OpenRouter' : null,
-    ].filter(Boolean);
-    const currency = azureCost?.ok ? azureCost.currency : null;
-    items.push({
-      label: 'AI spend',
-      value: money(total, currency ?? 'USD'),
-      hint: parts.join(' + '),
-      mtd: monthMtd.aiSpend,
-    });
-  }
-
-  return items;
 }
 
 function buildTrafficQuality(
@@ -1163,13 +917,6 @@ function buildTrafficQuality(
   return items;
 }
 
-function periodSpan(period: { startDate?: string | null; endDate?: string | null }): string {
-  const start = period.startDate ? shortDate(period.startDate) : null;
-  const end = period.endDate ? shortDate(period.endDate) : null;
-  if (start && end) return `${start} – ${end}`;
-  return start ?? end ?? '';
-}
-
 /* ------------------------------------------------------------------ */
 
 function cardStatus(state: SourceState | undefined): CardStatus {
@@ -1246,23 +993,30 @@ function subtitleFor(key: SourceKey): string {
  * Payloads are fetched with a known source key, so the cast is a narrowing, not
  * a guess: the server contract per key is asserted by server/test/sources-*.js.
  */
-function renderPanel(key: SourceKey, payload: unknown) {
+function renderPanel(key: SourceKey, payload: unknown, annotations: Annotation[]) {
   if (!payload) return null;
   switch (key) {
     case 'ga4':
       return <Ga4Panel payload={payload as Ga4Payload} />;
     case 'adsense':
-      return <AdSensePanel payload={payload as AdSensePayload} />;
+      return <AdSensePanel payload={payload as AdSensePayload} annotations={annotations} />;
     case 'searchConsole':
       return <SearchConsolePanel payload={payload as SearchConsolePayload} />;
     case 'azure':
       return <AzurePanel payload={payload as AzurePayload} />;
     case 'openrouter':
-      return <OpenRouterPanel payload={payload as OpenRouterPayload} />;
+      return <OpenRouterPanel payload={payload as OpenRouterPayload} annotations={annotations} />;
     case 'simpleAnalytics':
-      return <SimpleAnalyticsPanel payload={payload as SimpleAnalyticsPayload} />;
+      return (
+        <SimpleAnalyticsPanel
+          payload={payload as SimpleAnalyticsPayload}
+          annotations={annotations}
+        />
+      );
     case 'cloudflare':
-      return <CloudflarePanel payload={payload as CloudflarePayload} />;
+      return (
+        <CloudflarePanel payload={payload as CloudflarePayload} annotations={annotations} />
+      );
     default:
       return null;
   }

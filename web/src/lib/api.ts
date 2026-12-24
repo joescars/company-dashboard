@@ -86,6 +86,184 @@ export async function fetchEnvManifest(signal?: AbortSignal): Promise<EnvManifes
 }
 
 /* ------------------------------------------------------------------ *
+ * Admin diagnostics & live source probes
+ * ------------------------------------------------------------------ */
+
+export interface DiagnosticsSourceStats {
+  count: number;
+  oldestAt: string | null;
+  newestAt: string | null;
+}
+
+export interface PollerStatus {
+  enabled: boolean;
+  intervalMinutes: number;
+  running: boolean;
+  lastRunAt: string | null;
+  nextRunAt: string | null;
+  lastResults: { source: string; skipped?: boolean; ok?: boolean; error?: string }[];
+}
+
+export interface AdminDiagnostics {
+  db: {
+    sizeBytes: number;
+    totalSnapshots: number;
+    bySource: Record<string, DiagnosticsSourceStats>;
+  };
+  poller: PollerStatus;
+}
+
+export interface TestSourceResult {
+  source: string;
+  ok: boolean;
+  latencyMs: number;
+  sections: Record<string, { ok: boolean; error?: string }>;
+  error: string | null;
+}
+
+export async function fetchAdminDiagnostics(signal?: AbortSignal): Promise<AdminDiagnostics> {
+  return json<AdminDiagnostics>(
+    await fetch('/api/admin/diagnostics', { signal, headers: { Accept: 'application/json' } }),
+  );
+}
+
+export async function testAdminSource(
+  csrfToken: string,
+  source: SourceKey,
+): Promise<TestSourceResult> {
+  return json<TestSourceResult>(
+    await fetch(`/api/admin/test-source/${source}`, {
+      method: 'POST',
+      headers: { 'x-csrf-token': csrfToken, Accept: 'application/json' },
+    }),
+  );
+}
+
+/* ------------------------------------------------------------------ *
+ * Shared headline summary (/api/sources/summary)
+ * ------------------------------------------------------------------ */
+
+export interface SummaryPace {
+  yesterdayValue: string;
+  deltaText: string;
+  direction: 'up' | 'down' | 'flat';
+  markerRatio: number | null;
+  prevFetchedAt?: string | null;
+  tooltip?: string | null;
+}
+
+export interface SummaryMtd {
+  label: string;
+  value: string;
+  tone?: 'good' | 'bad';
+  tooltip?: string | null;
+}
+
+export interface SummaryItem {
+  key: string;
+  label: string;
+  fullLabel: string;
+  value: string;
+  hint: string;
+  progress: { ratio: number; pct: number; text: string } | null;
+  pace: SummaryPace | null;
+  mtd: SummaryMtd | null;
+}
+
+export interface SourcesSummary {
+  companyName: string;
+  siteUrl: string | null;
+  accent: string;
+  timeZone: string;
+  updatedAt: string | null;
+  baseline?: 'yesterday' | '7d';
+  month: {
+    label: string;
+    shortLabel: string;
+    dayOfMonth: number;
+    daysInMonth: number;
+    pct: number;
+    net: {
+      value: string;
+      breakdown: string;
+      negative: boolean;
+      tooltip?: string | null;
+    } | null;
+    projected?: {
+      adRevenue: number | null;
+      openrouter: number | null;
+      net: number | null;
+    } | null;
+  };
+  items: SummaryItem[];
+}
+
+export async function fetchSourcesSummary(
+  baseline: 'yesterday' | '7d' = 'yesterday',
+  signal?: AbortSignal,
+): Promise<SourcesSummary> {
+  const qs = baseline === '7d' ? '?baseline=7d' : '';
+  return json<SourcesSummary>(
+    await fetch(`/api/sources/summary${qs}`, { signal, headers: { Accept: 'application/json' } }),
+  );
+}
+
+/* ------------------------------------------------------------------ *
+ * Chart event annotations (/api/annotations)
+ * ------------------------------------------------------------------ */
+
+export type AnnotationCategory = 'general' | 'ads' | 'seo' | 'security' | 'infra';
+
+export interface Annotation {
+  id: number;
+  date: string;
+  label: string;
+  category: AnnotationCategory;
+  notes: string | null;
+  createdAt: string;
+}
+
+export interface CreateAnnotationInput {
+  date: string;
+  label: string;
+  category?: AnnotationCategory;
+  notes?: string;
+}
+
+export async function fetchAnnotations(signal?: AbortSignal): Promise<Annotation[]> {
+  const data = await json<{ annotations: Annotation[] }>(
+    await fetch('/api/annotations', { signal, headers: { Accept: 'application/json' } }),
+  );
+  return data.annotations;
+}
+
+export async function createAnnotation(
+  csrfToken: string,
+  input: CreateAnnotationInput,
+): Promise<Annotation> {
+  return json<Annotation>(
+    await fetch('/api/annotations', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-csrf-token': csrfToken,
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(input),
+    }),
+  );
+}
+
+export async function deleteAnnotation(csrfToken: string, id: number): Promise<void> {
+  await json<{ ok: boolean }>(
+    await fetch(`/api/annotations/${id}`, {
+      method: 'DELETE',
+      headers: { 'x-csrf-token': csrfToken, Accept: 'application/json' },
+    }),
+  );
+}
+
+/* ------------------------------------------------------------------ *
  * Source data
  *
  * Every fetchable source returns the same outer envelope. Sections are

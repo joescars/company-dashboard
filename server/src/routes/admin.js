@@ -1,26 +1,56 @@
 import { Router } from 'express';
 
+import { loadConfig } from '../lib/config.js';
+import { getDbStats } from '../lib/db.js';
 import { ENV_VARIABLES, knownVariableNames, manifestStatus } from '../lib/env-manifest.js';
 import { sendWebhook } from '../lib/notifier.js';
 import { requireOperator } from '../middleware/auth.js';
+import { testSourceLive } from './sources.js';
 
 /**
- * Admin-only environment manifest.
+ * Admin-only environment manifest and system diagnostics.
  *
- * Write-only by design. The GET endpoint reports whether each variable is set
- * but never reads or returns a value. The POST endpoint accepts values and
- * applies them to the running process, but its response confirms only which
+ * Write-only by design. The GET /env endpoint reports whether each variable is
+ * set but never reads or returns a value. The POST /env endpoint accepts values
+ * and applies them to the running process, but its response confirms only which
  * names were applied — never what they were set to.
- *
- * A write applies to process.env immediately. Variables resolved at boot
- * (the whole manifest, currently) still need a restart to take effect, so the
- * response says which names are now pending a restart.
  */
-export function adminRouter({ config, fetchImpl } = {}) {
+export function adminRouter({
+  config = loadConfig(),
+  getPollerStatus,
+  fetchImpl,
+  env = process.env,
+  now,
+} = {}) {
   const router = Router();
   const known = knownVariableNames();
 
   router.use(requireOperator);
+
+  router.get('/diagnostics', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const pollerStatus = typeof getPollerStatus === 'function' ? getPollerStatus() : null;
+    res.json({
+      db: getDbStats(null),
+      poller: pollerStatus ?? {
+        enabled: false,
+        intervalMinutes: 0,
+        running: false,
+        lastRunAt: null,
+        nextRunAt: null,
+        lastResults: [],
+      },
+    });
+  });
+
+  router.post('/test-source/:source', async (req, res) => {
+    const { status, body } = await testSourceLive(req.params.source, config, {
+      fetchImpl,
+      env,
+      now,
+    });
+    return res.status(status).json(body);
+  });
 
   router.get('/env', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');

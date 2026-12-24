@@ -14,7 +14,9 @@ process.env.NODE_ENV = 'test';
 
 const { createApp } = await import('../src/app.js');
 const { loadConfig } = await import('../src/lib/config.js');
-const { getDb } = await import('../src/lib/db.js');
+const { getDb, runMigrations } = await import('../src/lib/db.js');
+
+runMigrations(getDb());
 
 const SESSION_SECRET = 'test-secret';
 const app = createApp({ config: loadConfig(), sessionSecret: SESSION_SECRET });
@@ -256,5 +258,136 @@ test('POST /api/admin/alerts/test sends a test alert and reports ok or error wit
   } finally {
     delete process.env.ALERT_WEBHOOK_URL;
     webhookServer.close();
+  }
+});
+
+test('GET /api/admin/diagnostics requires auth and returns db + poller stats without leaking paths or secrets', async () => {
+  const unauth = await fetch(`${base}/api/admin/diagnostics`);
+  assert.equal(unauth.status, 401);
+
+  const secret = 'diag-super-secret-value';
+  process.env.OPENROUTER_API_KEY = secret;
+  const diagApp = createApp({
+    config: loadConfig(),
+    sessionSecret: SESSION_SECRET,
+    getPollerStatus: () => ({
+      enabled: true,
+      intervalMinutes: 30,
+      running: false,
+      lastRunAt: '2026-12-24T12:00:00.000Z',
+      nextRunAt: '2026-12-24T12:30:00.000Z',
+      lastResults: [{ source: 'ga4', skipped: false, ok: true }],
+    }),
+  });
+  const diagServer = await new Promise((resolve) => {
+    const s = diagApp.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const diagBase = `http://127.0.0.1:${diagServer.address().port}`;
+
+  try {
+    const { saveSnapshot } = await import('../src/lib/db.js');
+    saveSnapshot(null, 'ga4', { ok: true }, { fetchedAt: '2026-12-24T12:00:00.000Z' });
+
+    const { cookie } = signIn();
+    const res = await fetch(`${diagBase}/api/admin/diagnostics`, { headers: { cookie } });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+
+    const text = await res.text();
+    assert.ok(!text.includes(secret), 'must never leak env secret values');
+    assert.ok(!text.includes(dataDir), 'must never leak DATA_DIR filesystem paths');
+
+    const body = JSON.parse(text);
+    assert.equal(typeof body.db.sizeBytes, 'number');
+    assert.ok(body.db.totalSnapshots >= 1);
+    assert.equal(body.db.bySource.ga4.count, 1);
+    assert.equal(body.db.bySource.ga4.newestAt, '2026-12-24T12:00:00.000Z');
+    assert.equal(body.poller.enabled, true);
+    assert.equal(body.poller.intervalMinutes, 30);
+    assert.equal(body.poller.lastRunAt, '2026-12-24T12:00:00.000Z');
+    assert.deepEqual(body.poller.lastResults, [{ source: 'ga4', skipped: false, ok: true }]);
+  } finally {
+    diagServer.close();
+    delete process.env.OPENROUTER_API_KEY;
+  }
+});
+
+test('POST /api/admin/test-source/:source checks auth/CSRF, returns 404/503, and does not overwrite snapshots', async () => {
+  const { cookie, csrf } = signIn();
+
+  // CSRF check
+  const noCsrf = await fetch(`${base}/api/admin/test-source/simpleAnalytics`, {
+    method: 'POST',
+    headers: { cookie },
+  });
+  assert.equal(noCsrf.status, 403);
+
+  // Unknown source
+  const unknown = await fetch(`${base}/api/admin/test-source/nope`, {
+    method: 'POST',
+    headers: { 'x-csrf-token': csrf, cookie },
+  });
+  assert.equal(unknown.status, 404);
+
+  // Disabled source returns 503
+  const disabled = await fetch(`${base}/api/admin/test-source/simpleAnalytics`, {
+    method: 'POST',
+    headers: { 'x-csrf-token': csrf, cookie },
+  });
+  assert.equal(disabled.status, 503);
+
+  // Enabled source executes live probe without overwriting cached snapshot
+  const savedSite = process.env.SIMPLE_ANALYTICS_SITE;
+  const savedKey = process.env.SIMPLE_ANALYTICS_API_KEY;
+  process.env.SIMPLE_ANALYTICS_SITE = 'example.com';
+  process.env.SIMPLE_ANALYTICS_API_KEY = 'fake-sa-key';
+
+  const { saveSnapshot, latestSnapshot } = await import('../src/lib/db.js');
+  const sentinelStamp = '2026-12-01T00:00:00.000Z';
+  saveSnapshot(null, 'simpleAnalytics', { sentinel: true }, { fetchedAt: sentinelStamp });
+
+  const probeApp = createApp({
+    config: loadConfig(),
+    sessionSecret: SESSION_SECRET,
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          visitors: 123,
+          pageviews: 456,
+          seconds_on_page: 42,
+          histogram: [{ date: '2026-12-24', pageviews: 456, visitors: 123 }],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+  });
+  const probeServer = await new Promise((resolve) => {
+    const s = probeApp.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const probeBase = `http://127.0.0.1:${probeServer.address().port}`;
+
+  try {
+    const res = await fetch(`${probeBase}/api/admin/test-source/simpleAnalytics`, {
+      method: 'POST',
+      headers: { 'x-csrf-token': csrf, cookie },
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.source, 'simpleAnalytics');
+    assert.equal(body.ok, true);
+    assert.equal(typeof body.latencyMs, 'number');
+    assert.ok(body.latencyMs >= 0);
+    assert.equal(body.error, null);
+    assert.equal(body.sections.summary.ok, true);
+    assert.equal(body.sections.daily.ok, true);
+
+    const after = latestSnapshot(null, 'simpleAnalytics');
+    assert.equal(after.fetchedAt, sentinelStamp, 'live test must not overwrite stored snapshot');
+    assert.deepEqual(after.payload, { sentinel: true });
+  } finally {
+    probeServer.close();
+    if (savedSite === undefined) delete process.env.SIMPLE_ANALYTICS_SITE;
+    else process.env.SIMPLE_ANALYTICS_SITE = savedSite;
+    if (savedKey === undefined) delete process.env.SIMPLE_ANALYTICS_API_KEY;
+    else process.env.SIMPLE_ANALYTICS_API_KEY = savedKey;
   }
 });

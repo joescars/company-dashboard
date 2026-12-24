@@ -8,9 +8,11 @@
  * without ever triggering upstream API calls.
  */
 
+import { latestSnapshot, snapshotNear } from './db.js';
 import { localIsoDate } from './time.js';
 
 const DASH = '—';
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Sources whose snapshots feed the top headline summary. */
 export const SUMMARY_SOURCES = [
@@ -22,6 +24,31 @@ export const SUMMARY_SOURCES = [
   'openrouter',
 ];
 
+/** Load cached snapshots + baseline comparisons for summary endpoints. */
+export function loadSummarySnapshots(config) {
+  const snapshotsBySource = {};
+  for (const key of SUMMARY_SOURCES) {
+    if (!config?.sources?.[key]?.enabled) continue;
+    const snapshot = latestSnapshot(null, key);
+    const fetchedAt = snapshot?.fetchedAt ?? null;
+    snapshotsBySource[key] = {
+      data: snapshot?.payload ?? null,
+      fetchedAt,
+      sameTimeYesterday: snapshotNearOffsetForSummary(key, fetchedAt, DAY_MS),
+      sameTimeLastWeek: snapshotNearOffsetForSummary(key, fetchedAt, 7 * DAY_MS),
+    };
+  }
+  return snapshotsBySource;
+}
+
+function snapshotNearOffsetForSummary(source, fetchedAt, offsetMs) {
+  if (!fetchedAt) return null;
+  const ms = Date.parse(fetchedAt);
+  if (!Number.isFinite(ms)) return null;
+  const prev = snapshotNear(null, source, new Date(ms - offsetMs).toISOString());
+  return prev ? { id: prev.id, fetchedAt: prev.fetchedAt, payload: prev.payload } : null;
+}
+
 export function buildWidgetSummary(
   config,
   snapshotsBySource,
@@ -30,7 +57,10 @@ export function buildWidgetSummary(
   const timeZone = config?.timeZone ?? 'UTC';
   const resolvedBaseline = baseline === '7d' ? '7d' : 'yesterday';
   const monthMtd = buildMonthMtd(snapshotsBySource, { now, timeZone });
-  const items = buildSummaryItems(snapshotsBySource, monthMtd, { baseline: resolvedBaseline });
+  const items = buildSummaryItems(snapshotsBySource, monthMtd, {
+    baseline: resolvedBaseline,
+    timeZone,
+  });
 
   const timestamps = Object.values(snapshotsBySource)
     .map((entry) => entry?.fetchedAt)
@@ -95,25 +125,47 @@ function buildMonthMtd(snapshots, { now, timeZone }) {
   const saDays = sa?.sections?.daily?.ok ? sa.sections.daily.days : null;
 
   if (ga4Mtd) {
+    const span = ga4Daily?.mtdPeriod ? periodSpan(ga4Daily.mtdPeriod) : mtdLabel;
     if (num(ga4Mtd.totalUsers) !== null) {
-      visitors = { label: mtdLabel, value: count(ga4Mtd.totalUsers) };
+      visitors = {
+        label: mtdLabel,
+        value: count(ga4Mtd.totalUsers),
+        tooltip: `Google Analytics 4 · ${span}`,
+      };
     }
     if (num(ga4Mtd.screenPageViews) !== null) {
-      pageviews = { label: mtdLabel, value: count(ga4Mtd.screenPageViews) };
+      pageviews = {
+        label: mtdLabel,
+        value: count(ga4Mtd.screenPageViews),
+        tooltip: `Google Analytics 4 · ${span}`,
+      };
     }
   } else if (Array.isArray(saDays) && saDays.length > 0) {
     const mtdDays = saDays.filter((day) => typeof day.date === 'string' && day.date >= monthStart);
     if (mtdDays.length > 0) {
       const totalVisitors = mtdDays.reduce((sum, day) => sum + (num(day.visitors) ?? 0), 0);
       const totalPageviews = mtdDays.reduce((sum, day) => sum + (num(day.pageviews) ?? 0), 0);
-      visitors = { label: mtdLabel, value: count(totalVisitors) };
-      pageviews = { label: mtdLabel, value: count(totalPageviews) };
+      visitors = {
+        label: mtdLabel,
+        value: count(totalVisitors),
+        tooltip: `Simple Analytics · ${mtdLabel}`,
+      };
+      pageviews = {
+        label: mtdLabel,
+        value: count(totalPageviews),
+        tooltip: `Simple Analytics · ${mtdLabel}`,
+      };
     }
   }
 
   const gsc = snapshots.searchConsole?.data;
   if (gsc?.mtd && num(gsc.mtd.clicks) !== null) {
-    clicks = { label: mtdLabel, value: count(gsc.mtd.clicks) };
+    const span = periodSpan({ startDate: gsc.mtd.startDate, endDate: gsc.mtd.endDate });
+    clicks = {
+      label: mtdLabel,
+      value: count(gsc.mtd.clicks),
+      tooltip: `Search Console (${span}) · CTR ${percentFromRatio(gsc.mtd.ctr)} · avg pos ${position(gsc.mtd.position)}`,
+    };
   }
 
   const ads = snapshots.adsense?.data;
@@ -122,10 +174,16 @@ function buildMonthMtd(snapshots, { now, timeZone }) {
   const adsSummary = ads?.sections?.summary?.ok ? ads.sections.summary : null;
   let adRevenueNum = null;
   let adCurrency = null;
+  let adTooltip = null;
 
   if (adsMtd && num(adsMtd.estimatedEarnings) !== null) {
     adRevenueNum = num(adsMtd.estimatedEarnings);
     adCurrency = adsMtd.currency ?? adsSummary?.currency ?? null;
+    const span = periodSpan({ startDate: adsMtd.startDate, endDate: adsMtd.endDate });
+    adTooltip =
+      adsMtd.rpm != null
+        ? `AdSense (${span}) · RPM ${money(adsMtd.rpm, adCurrency)}`
+        : `AdSense · ${span}`;
   } else if (adsDaily) {
     const rows = (adsDaily.rows ?? adsDaily.days ?? []).filter(
       (row) => typeof row.date === 'string' && row.date >= monthStart,
@@ -133,11 +191,16 @@ function buildMonthMtd(snapshots, { now, timeZone }) {
     if (rows.length > 0) {
       adRevenueNum = rows.reduce((sum, row) => sum + (num(row.estimatedEarnings) ?? 0), 0);
       adCurrency = adsDaily.currency ?? adsSummary?.currency ?? null;
+      adTooltip = `AdSense · ${mtdLabel}`;
     }
   }
 
   if (adRevenueNum !== null) {
-    adRevenueMtd = { label: mtdLabel, value: money(adRevenueNum, adCurrency) };
+    adRevenueMtd = {
+      label: mtdLabel,
+      value: money(adRevenueNum, adCurrency),
+      ...(adTooltip ? { tooltip: adTooltip } : {}),
+    };
   }
 
   const azure = snapshots.azure?.data;
@@ -172,20 +235,27 @@ function buildMonthMtd(snapshots, { now, timeZone }) {
         value: formattedNet,
         breakdown: `Ad rev ${revStr} − OpenRouter ${orStr}`,
         negative: netValue < 0,
+        tooltip: `${monthFullLabel} MTD: Ad revenue (${revStr}) minus OpenRouter spend (${orStr}); Azure excluded`,
       };
     } else {
       net = {
         value: formattedNet,
         breakdown: `Ad rev ${revStr}`,
         negative: netValue < 0,
+        tooltip: `${monthFullLabel} MTD: Ad revenue (${revStr}); Azure excluded`,
       };
     }
   }
 
   if (aiSpendNum !== null) {
+    const parts = [
+      azureTotal !== null ? `Azure MTD ${money(azureTotal, spendCurrency)}` : null,
+      orTotal !== null ? `OpenRouter MTD ${money(orTotal, 'USD')}` : null,
+    ].filter(Boolean);
     aiSpendMtd = {
       label: mtdLabel,
       value: money(aiSpendNum, spendCurrency),
+      tooltip: parts.join(' + '),
     };
   }
 
@@ -221,7 +291,7 @@ function buildMonthMtd(snapshots, { now, timeZone }) {
 
 /* ------------------------------ headline ------------------------------ */
 
-function buildSummaryItems(snapshots, monthMtd, { baseline = 'yesterday' } = {}) {
+function buildSummaryItems(snapshots, monthMtd, { baseline = 'yesterday', timeZone } = {}) {
   const items = [];
   const prevFor = (key) =>
     baseline === '7d' ? snapshots[key]?.sameTimeLastWeek : snapshots[key]?.sameTimeYesterday;
@@ -250,6 +320,8 @@ function buildSummaryItems(snapshots, monthMtd, { baseline = 'yesterday' } = {})
         prevDaily?.today?.totalUsers,
         ga4.sections.daily.yesterday.totalUsers,
         count,
+        ga4Prev?.fetchedAt,
+        timeZone,
       ),
       mtd: monthMtd.visitors ?? null,
     });
@@ -270,6 +342,8 @@ function buildSummaryItems(snapshots, monthMtd, { baseline = 'yesterday' } = {})
         prevDaily?.today?.screenPageViews,
         ga4.sections.daily.yesterday.screenPageViews,
         count,
+        ga4Prev?.fetchedAt,
+        timeZone,
       ),
       mtd: monthMtd.pageviews ?? null,
     });
@@ -312,6 +386,8 @@ function buildSummaryItems(snapshots, monthMtd, { baseline = 'yesterday' } = {})
       prevTodayClicks,
       gsc.daily.yesterday?.clicks,
       count,
+      gscPrev?.fetchedAt,
+      timeZone,
     );
     items.push({
       key: 'clicks',
@@ -372,6 +448,8 @@ function buildSummaryItems(snapshots, monthMtd, { baseline = 'yesterday' } = {})
       prevSameDayEarnings,
       adsDaily.yesterday?.estimatedEarnings,
       fmtMoney,
+      adsPrev?.fetchedAt,
+      timeZone,
     );
     items.push({
       key: 'adRevenue',
@@ -505,7 +583,14 @@ function progressOf(current, previous) {
   return { ratio: Number(ratio.toFixed(4)), pct, text: `${pct}%` };
 }
 
-function paceOf(current, sameTimeYesterday, fullYesterday, formatValue) {
+function paceOf(
+  current,
+  sameTimeYesterday,
+  fullYesterday,
+  formatValue,
+  prevFetchedAt = null,
+  timeZone = 'UTC',
+) {
   const cur = num(current);
   const prev = num(sameTimeYesterday);
   if (cur === null || prev === null) return null;
@@ -530,10 +615,34 @@ function paceOf(current, sameTimeYesterday, fullYesterday, formatValue) {
   const markerRatio =
     full !== null && full > 0 ? Number(Math.max(0, Math.min(1, prev / full)).toFixed(4)) : null;
 
+  const formattedPrevTime = shortDateTime(prevFetchedAt, timeZone);
+  const tooltip = formattedPrevTime
+    ? `Compared to ${formatValue(prev)} at ${formattedPrevTime}`
+    : null;
+
   return {
     yesterdayValue: formatValue(prev),
     deltaText,
     direction,
     markerRatio,
+    prevFetchedAt: prevFetchedAt ?? null,
+    tooltip,
   };
+}
+
+function shortDateTime(iso, timeZone) {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  try {
+    return new Intl.DateTimeFormat('en-US', {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      timeZone: timeZone || 'UTC',
+    }).format(date);
+  } catch {
+    return date.toISOString();
+  }
 }

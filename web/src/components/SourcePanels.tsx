@@ -21,7 +21,13 @@ import {
   relativeTime,
 } from '../lib/format.js';
 import { navigate } from '../lib/router.js';
-import { DataTable, SectionError, Sparkline, Stat } from './SourceCard.js';
+import {
+  DataTable,
+  SectionError,
+  Sparkline,
+  Stat,
+  type SparklineAnnotation,
+} from './SourceCard.js';
 
 /**
  * One panel per source. These are deliberately not driven by a schema map:
@@ -117,7 +123,13 @@ export function AzurePanel({ payload }: { payload: AzurePayload }) {
 
 /* ----------------------------- OpenRouter ---------------------------- */
 
-export function OpenRouterPanel({ payload }: { payload: OpenRouterPayload }) {
+export function OpenRouterPanel({
+  payload,
+  annotations,
+}: {
+  payload: OpenRouterPayload;
+  annotations?: SparklineAnnotation[];
+}) {
   const credits = payload.sections?.credits;
   const key = payload.sections?.key;
   const activity = payload.sections?.activity;
@@ -145,6 +157,8 @@ export function OpenRouterPanel({ payload }: { payload: OpenRouterPayload }) {
       {activitySeries.length > 0 ? (
         <Sparkline
           values={activitySeries.map((point) => point.usage)}
+          dates={activitySeries.map((point) => point.date)}
+          annotations={annotations}
           label="Daily OpenRouter spend"
         />
       ) : null}
@@ -443,7 +457,13 @@ export function Ga4Panel({ payload }: { payload: Ga4Payload }) {
 
 type AdSenseWindow = 'today' | 'yesterday' | '30d';
 
-export function AdSensePanel({ payload }: { payload: AdSensePayload }) {
+export function AdSensePanel({
+  payload,
+  annotations,
+}: {
+  payload: AdSensePayload;
+  annotations?: SparklineAnnotation[];
+}) {
   const [windowKey, setWindowKey] = useState<AdSenseWindow>('today');
   const [showFormats, setShowFormats] = useState(false);
   const summary = payload.sections?.summary;
@@ -632,6 +652,8 @@ export function AdSensePanel({ payload }: { payload: AdSensePayload }) {
       {daily?.ok && dailyRows.length > 0 ? (
         <Sparkline
           values={dailyRows.map((day) => day.estimatedEarnings ?? 0)}
+          dates={dailyRows.map((day) => day.date)}
+          annotations={annotations}
           label="Daily estimated earnings"
         />
       ) : null}
@@ -684,7 +706,13 @@ export function AdSensePanel({ payload }: { payload: AdSensePayload }) {
 
 /* --------------------------- Simple Analytics ------------------------- */
 
-export function SimpleAnalyticsPanel({ payload }: { payload: SimpleAnalyticsPayload }) {
+export function SimpleAnalyticsPanel({
+  payload,
+  annotations,
+}: {
+  payload: SimpleAnalyticsPayload;
+  annotations?: SparklineAnnotation[];
+}) {
   const summary = payload.sections?.summary;
   const daily = payload.sections?.daily;
 
@@ -702,6 +730,8 @@ export function SimpleAnalyticsPanel({ payload }: { payload: SimpleAnalyticsPayl
       {daily?.ok ? (
         <Sparkline
           values={daily.days.map((day) => day.pageviews)}
+          dates={daily.days.map((day) => day.date)}
+          annotations={annotations}
           label="Daily page views"
         />
       ) : null}
@@ -716,7 +746,13 @@ export function SimpleAnalyticsPanel({ payload }: { payload: SimpleAnalyticsPayl
 
 type CloudflareTrafficWindow = 'today' | 'yesterday' | '28d';
 
-export function CloudflarePanel({ payload }: { payload: CloudflarePayload }) {
+export function CloudflarePanel({
+  payload,
+  annotations,
+}: {
+  payload: CloudflarePayload;
+  annotations?: SparklineAnnotation[];
+}) {
   const [windowKey, setWindowKey] = useState<CloudflareTrafficWindow>('today');
   const traffic = payload.sections?.traffic;
   const waf = payload.sections?.waf;
@@ -854,6 +890,8 @@ export function CloudflarePanel({ payload }: { payload: CloudflarePayload }) {
                 {traffic.daily.length > 0 ? (
                   <Sparkline
                     values={traffic.daily.map((day) => day.requests)}
+                    dates={traffic.daily.map((day) => day.date)}
+                    annotations={annotations}
                     label="Daily Cloudflare requests"
                   />
                 ) : null}
@@ -903,6 +941,8 @@ export function CloudflarePanel({ payload }: { payload: CloudflarePayload }) {
                 {webAnalytics.daily.length > 0 ? (
                   <Sparkline
                     values={webAnalytics.daily.map((day) => day.visits)}
+                    dates={webAnalytics.daily.map((day) => day.date)}
+                    annotations={annotations}
                     label="Daily Cloudflare visits"
                   />
                 ) : null}

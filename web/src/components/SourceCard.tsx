@@ -118,39 +118,77 @@ export function Stat({
   );
 }
 
+export interface SparklineAnnotation {
+  date: string;
+  label: string;
+  category: string;
+}
+
 /**
  * Minimal inline sparkline. Values are normalised to the box, so it reads as a
  * shape rather than an axis. Deliberately no library.
  */
 export function Sparkline({
   values,
+  dates,
+  annotations,
   height = 44,
   label,
 }: {
   values: number[];
+  dates?: string[];
+  annotations?: SparklineAnnotation[];
   height?: number;
   label: string;
 }) {
-  const clean = values.filter((value) => Number.isFinite(value));
-  if (clean.length < 2) return null;
+  const pairs = values
+    .map((value, index) => ({ value, date: dates?.[index] }))
+    .filter((pair) => Number.isFinite(pair.value));
+  if (pairs.length < 2) return null;
 
   const width = 240;
-  const max = Math.max(...clean);
-  const min = Math.min(...clean);
+  const max = Math.max(...pairs.map((pair) => pair.value));
+  const min = Math.min(...pairs.map((pair) => pair.value));
   const span = max - min || 1;
-  const step = width / (clean.length - 1);
+  const step = width / (pairs.length - 1);
 
-  const points = clean
-    .map((value, index) => {
+  const points = pairs
+    .map((pair, index) => {
       const x = index * step;
-      const y = height - ((value - min) / span) * (height - 4) - 2;
+      const y = height - ((pair.value - min) / span) * (height - 4) - 2;
       return `${x.toFixed(2)},${y.toFixed(2)}`;
     })
     .join(' ');
 
-  const last = clean[clean.length - 1] ?? min;
+  const last = pairs[pairs.length - 1]?.value ?? min;
   const lastX = width;
   const lastY = height - ((last - min) / span) * (height - 4) - 2;
+
+  const annotationsByDate = new Map<string, SparklineAnnotation[]>();
+  if (dates && annotations && annotations.length > 0) {
+    for (const entry of annotations) {
+      const bucket = annotationsByDate.get(entry.date);
+      if (bucket) bucket.push(entry);
+      else annotationsByDate.set(entry.date, [entry]);
+    }
+  }
+
+  const markers =
+    annotationsByDate.size > 0
+      ? pairs
+          .map((pair, index) => {
+            if (!pair.date) return null;
+            const matched = annotationsByDate.get(pair.date);
+            if (!matched || matched.length === 0) return null;
+            return {
+              date: pair.date,
+              x: index * step,
+              category: matched[0].category,
+              tooltip: `${pair.date}: ${matched.map((item) => `[${item.category}] ${item.label}`).join('; ')}`,
+            };
+          })
+          .filter((marker): marker is NonNullable<typeof marker> => marker !== null)
+      : [];
 
   return (
     <svg
@@ -161,6 +199,26 @@ export function Sparkline({
       aria-label={label}
       preserveAspectRatio="none"
     >
+      {markers.map((marker) => (
+        <g key={marker.date} className="sparkline__marker-group">
+          <title>{marker.tooltip}</title>
+          <line
+            className="sparkline__marker"
+            data-category={marker.category}
+            x1={marker.x.toFixed(2)}
+            y1={0}
+            x2={marker.x.toFixed(2)}
+            y2={height}
+          />
+          <line
+            className="sparkline__marker-hit"
+            x1={marker.x.toFixed(2)}
+            y1={0}
+            x2={marker.x.toFixed(2)}
+            y2={height}
+          />
+        </g>
+      ))}
       <polyline className="sparkline__line" points={points} fill="none" />
       <circle className="sparkline__dot" cx={lastX} cy={lastY} r="2.5" />
     </svg>

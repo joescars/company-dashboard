@@ -65,6 +65,13 @@ test('startSourcePoller refreshes stale enabled sources sequentially and skips f
         { source: 'ga4', skipped: true },
         { source: 'adsense', skipped: false, ok: true },
       ]);
+      const status = poller.getStatus();
+      assert.equal(status.enabled, true);
+      assert.equal(status.intervalMinutes, 30);
+      assert.equal(status.running, false);
+      assert.equal(status.lastRunAt, new Date(nowMs).toISOString());
+      assert.equal(status.nextRunAt, new Date(nowMs + 30 * 60 * 1000).toISOString());
+      assert.deepEqual(status.lastResults, results);
     } finally {
       poller.stop();
     }

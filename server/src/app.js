@@ -10,6 +10,7 @@ import { SqliteSessionStore } from './lib/session-store.js';
 import { shellHandler } from './lib/shell.js';
 import { csrfProtection } from './middleware/auth.js';
 import { adminRouter } from './routes/admin.js';
+import { annotationsRouter } from './routes/annotations.js';
 import { authRouter } from './routes/auth.js';
 import { configRouter } from './routes/config.js';
 import { healthRouter } from './routes/health.js';
@@ -20,7 +21,13 @@ import { widgetRouter } from './routes/widget.js';
  * Assemble middleware and routes. Kept as a factory so tests can build an
  * app without binding a port, and so the config is resolved per instance.
  */
-export function createApp({ config = loadConfig(), sessionStore, sessionSecret } = {}) {
+export function createApp({
+  config = loadConfig(),
+  sessionStore,
+  sessionSecret,
+  getPollerStatus,
+  fetchImpl,
+} = {}) {
   const app = express();
 
   app.disable('x-powered-by');
@@ -60,11 +67,14 @@ export function createApp({ config = loadConfig(), sessionStore, sessionSecret }
   app.use('/api', csrfProtection());
 
   // Operator-only. Write-only by design: reports set/not-set, never values.
-  app.use('/api/admin', adminRouter({ config }));
+  app.use('/api/admin', adminRouter({ config, getPollerStatus, fetchImpl }));
+
+  // User-authored date annotations shown on sparklines.
+  app.use('/api/annotations', annotationsRouter());
 
   // Cached source data and on-demand refreshes. Reads and writes are both
   // auth-guarded; the refresh POST also carries the CSRF token above.
-  app.use('/api/sources', sourcesRouter(config));
+  app.use('/api/sources', sourcesRouter(config, { fetchImpl }));
 
   // Read-only mobile widget summary authenticated by WIDGET_API_TOKEN.
   app.use('/api/widget', widgetRouter(config));

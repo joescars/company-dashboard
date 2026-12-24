@@ -56,6 +56,9 @@ export function startSourcePoller(
   let delayTimer = null;
   let intervalTimer = null;
   const failStreaks = new Map();
+  let lastRunAt = null;
+  let nextRunAt = intervalMs > 0 ? new Date(now().getTime() + initialDelayMs).toISOString() : null;
+  let lastResults = [];
 
   async function runOnce() {
     if (stopped || running) return [];
@@ -97,7 +100,6 @@ export function startSourcePoller(
           log?.warn?.(`[poller] ${sourceKey} error: ${error.message}`);
         }
       }
-
       if (!stopped && String(env?.ALERT_WEBHOOK_URL ?? '').trim()) {
         try {
           await evaluateAlerts(config, { env, now, fetchImpl, failStreaks, log });
@@ -120,14 +122,30 @@ export function startSourcePoller(
           log?.warn?.(`[poller] snapshot prune failed: ${error.message}`);
         }
       }
+      lastRunAt = now().toISOString();
+      lastResults = results;
     } finally {
       running = false;
+      nextRunAt =
+        !stopped && intervalMs > 0 ? new Date(now().getTime() + intervalMs).toISOString() : null;
     }
     return results;
   }
 
+  function getStatus() {
+    return {
+      enabled: intervalMs > 0,
+      intervalMinutes: intervalMs > 0 ? Math.round(intervalMs / 60000) : 0,
+      running,
+      lastRunAt,
+      nextRunAt: !stopped && intervalMs > 0 ? nextRunAt : null,
+      lastResults: lastResults.map((entry) => ({ ...entry })),
+    };
+  }
+
   function stop() {
     stopped = true;
+    nextRunAt = null;
     if (delayTimer) {
       clearTimeout(delayTimer);
       delayTimer = null;
@@ -151,5 +169,5 @@ export function startSourcePoller(
     delayTimer.unref?.();
   }
 
-  return { stop, runOnce, intervalMs };
+  return { stop, runOnce, intervalMs, getStatus };
 }

@@ -2019,3 +2019,229 @@
   color: var(--md-on-surface-variant);
   font-variant-numeric: tabular-nums;
 }
+
+/* --------------------- sparkline annotations --------------------- */
+
+.sparkline__marker {
+  stroke: var(--md-outline);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+  opacity: 0.7;
+  vector-effect: non-scaling-stroke;
+}
+
+.sparkline__marker[data-category='ads'] {
+  stroke: var(--md-success);
+}
+
+.sparkline__marker[data-category='seo'] {
+  stroke: var(--md-primary);
+}
+
+.sparkline__marker[data-category='security'] {
+  stroke: var(--md-error);
+}
+
+.sparkline__marker-hit {
+  stroke: transparent;
+  stroke-width: 10;
+  vector-effect: non-scaling-stroke;
+  cursor: help;
+}
+
+/* -------------------- dashboard notes drawer -------------------- */
+
+.dashboard__toolbar {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.annotations-toggle {
+  padding: 0.375rem 0.875rem;
+  font-size: 0.8125rem;
+}
+
+.annotations-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+}
+
+.annotations-drawer__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.annotations-drawer__title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 500;
+}
+
+.annotations-drawer__subtitle {
+  margin: 0.25rem 0 0;
+  font-size: 0.8125rem;
+  color: var(--md-on-surface-variant);
+}
+
+.annotations-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.625rem;
+}
+
+.annotations-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+  color: var(--md-on-surface-variant);
+}
+
+.annotations-field--grow {
+  flex: 1 1 180px;
+}
+
+.annotations-field--wide {
+  flex: 2 1 220px;
+}
+
+.annotations-field input,
+.annotations-field select {
+  font: inherit;
+  font-size: 0.8125rem;
+  padding: 0.4375rem 0.625rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--md-outline-variant);
+  background: var(--md-surface);
+  color: var(--md-on-surface);
+}
+
+.annotations-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.annotations-list__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-sm);
+  background: var(--md-surface-container);
+}
+
+.annotations-list__meta {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  min-width: 0;
+  font-size: 0.8125rem;
+}
+
+.annotations-list__date {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--md-on-surface-variant);
+}
+
+.annotations-list__label {
+  font-weight: 500;
+  color: var(--md-on-surface);
+}
+
+.annotations-list__notes {
+  color: var(--md-on-surface-variant);
+}
+
+.annotations-badge {
+  border-radius: var(--radius-full);
+  padding: 0.0625rem 0.5rem;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  background: var(--md-surface-container-high);
+  color: var(--md-on-surface-variant);
+}
+
+.annotations-badge[data-category='ads'] {
+  background: var(--md-success-container);
+  color: var(--md-success);
+}
+
+.annotations-badge[data-category='seo'] {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+.annotations-badge[data-category='security'] {
+  background: var(--md-error-container);
+  color: var(--md-error);
+}
+
+.annotations-list__delete {
+  padding: 0.25rem 0.5rem;
+  font-size: 0.75rem;
+  color: var(--md-error);
+}
+
+/* --------------------- admin diagnostics card --------------------- */
+
+.diag-card {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.diag-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.diag-stats {
+  padding-top: 0.25rem;
+}
+
+.diag-source-name {
+  font-weight: 500;
+}
+
+.diag-source-tag {
+  margin-left: 0.5rem;
+  font-size: 0.6875rem;
+  color: var(--md-on-surface-variant);
+}
+
+.diag-result {
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.diag-result[data-ok='true'] {
+  color: var(--md-success);
+}
+
+.diag-result[data-ok='false'] {
+  color: var(--md-error);
+}
+
+.diag-test-btn {
+  padding: 0.25rem 0.625rem;
+  font-size: 0.8125rem;
+}
+
+.diag-muted {
+  color: var(--md-on-surface-variant);
+}

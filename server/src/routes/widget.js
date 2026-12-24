@@ -2,8 +2,7 @@ import crypto from 'node:crypto';
 
 import { Router } from 'express';
 
-import { latestSnapshot, snapshotNear } from '../lib/db.js';
-import { buildWidgetSummary, SUMMARY_SOURCES } from '../lib/widget-summary.js';
+import { buildWidgetSummary, loadSummarySnapshots } from '../lib/widget-summary.js';
 
 /**
  * Read-only mobile widget endpoints authenticated by a static Bearer token
@@ -18,8 +17,6 @@ import { buildWidgetSummary, SUMMARY_SOURCES } from '../lib/widget-summary.js';
  *   upstream APIs and never grants access to `/api/sources` or `/api/admin`.
  */
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 export function widgetRouter(config, { env = process.env, now } = {}) {
   const router = Router();
 
@@ -29,19 +26,7 @@ export function widgetRouter(config, { env = process.env, now } = {}) {
     res.setHeader('Cache-Control', 'no-store');
     const baseline = req.query.baseline === '7d' ? '7d' : 'yesterday';
 
-    const snapshotsBySource = {};
-    for (const key of SUMMARY_SOURCES) {
-      if (!config?.sources?.[key]?.enabled) continue;
-      const snapshot = latestSnapshot(null, key);
-      const fetchedAt = snapshot?.fetchedAt ?? null;
-      snapshotsBySource[key] = {
-        data: snapshot?.payload ?? null,
-        fetchedAt,
-        sameTimeYesterday: snapshotNearOffset(key, fetchedAt, DAY_MS),
-        sameTimeLastWeek: snapshotNearOffset(key, fetchedAt, 7 * DAY_MS),
-      };
-    }
-
+    const snapshotsBySource = loadSummarySnapshots(config);
     const summary = buildWidgetSummary(config, snapshotsBySource, {
       now: now ? now() : new Date(),
       baseline,
@@ -83,12 +68,4 @@ function tokensMatch(expected, provided) {
   const left = crypto.createHash('sha256').update(expected).digest();
   const right = crypto.createHash('sha256').update(provided).digest();
   return crypto.timingSafeEqual(left, right);
-}
-
-function snapshotNearOffset(source, fetchedAt, offsetMs) {
-  if (!fetchedAt) return null;
-  const ms = Date.parse(fetchedAt);
-  if (!Number.isFinite(ms)) return null;
-  const prev = snapshotNear(null, source, new Date(ms - offsetMs).toISOString());
-  return prev ? { id: prev.id, fetchedAt: prev.fetchedAt, payload: prev.payload } : null;
 }

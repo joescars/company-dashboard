@@ -27,6 +27,7 @@ process.env.NODE_ENV = 'test';
 const { loadConfig } = await import('../src/lib/config.js');
 const { csrfProtection } = await import('../src/middleware/auth.js');
 const { sourcesRouter } = await import('../src/routes/sources.js');
+const { widgetRouter } = await import('../src/routes/widget.js');
 const { getDb, runMigrations, saveSnapshot, upsertDailyRollup } = await import('../src/lib/db.js');
 const express = (await import('express')).default;
 
@@ -276,4 +277,99 @@ test('GET /api/sources/history merges daily_rollups and clamps days to 7..365', 
     const highRes = await fetch(`${base}/api/sources/history?days=999`);
     assert.equal((await highRes.json()).days, 365);
   });
+});
+
+test('GET /api/sources/summary matches /api/widget/summary output including tooltip fields', async () => {
+  const db = getDb();
+  const yestIso = '2026-12-23T15:00:00.000Z';
+  const nowIso = '2026-12-24T15:00:00.000Z';
+
+  saveSnapshot(
+    db,
+    'ga4',
+    {
+      sections: {
+        daily: {
+          ok: true,
+          today: { totalUsers: 400, screenPageViews: 1000 },
+          yesterday: { totalUsers: 450, screenPageViews: 1100 },
+        },
+      },
+    },
+    { fetchedAt: yestIso },
+  );
+  saveSnapshot(
+    db,
+    'ga4',
+    {
+      sections: {
+        daily: {
+          ok: true,
+          today: { totalUsers: 500, screenPageViews: 1200 },
+          yesterday: { totalUsers: 600, screenPageViews: 1500 },
+          mtd: { totalUsers: 12000, screenPageViews: 30000 },
+          mtdPeriod: { startDate: '2026-12-01', endDate: '2026-12-24' },
+        },
+      },
+    },
+    { fetchedAt: nowIso },
+  );
+  saveSnapshot(
+    db,
+    'adsense',
+    {
+      sections: {
+        daily: { ok: true, currency: 'USD', todayDate: '2026-12-24', today: { estimatedEarnings: 10 }, yesterday: { estimatedEarnings: 20 } },
+        mtd: { ok: true, currency: 'USD', estimatedEarnings: 200, rpm: 4.5, startDate: '2026-12-01', endDate: '2026-12-24' },
+      },
+    },
+    { fetchedAt: nowIso },
+  );
+  saveSnapshot(
+    db,
+    'openrouter',
+    { sections: { key: { ok: true, usage: 25, usageMonthly: 25 } } },
+    { fetchedAt: nowIso },
+  );
+
+  const config = configWithEnv({
+    ...NEUTRAL,
+    GOOGLE_SERVICE_ACCOUNT_JSON_BASE64: 'fake',
+    GA4_PROPERTY_ID: '123',
+    ADSENSE_ACCOUNT_ID: 'pub-123',
+    OPENROUTER_API_KEY: 'or-key',
+  });
+  const fixedNow = () => new Date('2026-12-24T15:05:00.000Z');
+  const token = 'widget-parity-token';
+
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    req.session = { user: { email: 'tester@example.com' }, csrfToken: 'test-csrf-token' };
+    next();
+  });
+  app.use('/api/sources', sourcesRouter(config, { now: fixedNow }));
+  app.use('/api/widget', widgetRouter(config, { env: { WIDGET_API_TOKEN: token }, now: fixedNow }));
+
+  const { server, base } = await listen(app);
+  try {
+    const [sourcesRes, widgetRes] = await Promise.all([
+      fetch(`${base}/api/sources/summary`),
+      fetch(`${base}/api/widget/summary`, { headers: { authorization: `Bearer ${token}` } }),
+    ]);
+
+    assert.equal(sourcesRes.status, 200);
+    assert.equal(widgetRes.status, 200);
+
+    const sourcesSummary = await sourcesRes.json();
+    const widgetSummary = await widgetRes.json();
+    assert.deepEqual(sourcesSummary, widgetSummary);
+
+    const visitors = sourcesSummary.items.find((item) => item.key === 'visitors');
+    assert.ok(visitors.pace.tooltip, 'pace tooltip is populated for web UI');
+    assert.ok(visitors.mtd.tooltip, 'mtd tooltip is populated for web UI');
+    assert.ok(sourcesSummary.month.net.tooltip, 'net MTD tooltip is populated for web UI');
+  } finally {
+    server.close();
+  }
 });

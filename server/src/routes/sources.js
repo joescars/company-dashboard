@@ -11,6 +11,7 @@ import {
 } from '../lib/db.js';
 import { extractDailyRollups } from '../lib/rollups.js';
 import { localIsoDate, shiftIsoDate } from '../lib/time.js';
+import { buildWidgetSummary, loadSummarySnapshots } from '../lib/widget-summary.js';
 import { requireAuth } from '../middleware/auth.js';
 import { adsenseConfigFromApp, fetchAdSense } from '../sources/adsense.js';
 import { azureConfigFromApp, fetchAzure } from '../sources/azure.js';
@@ -250,11 +251,95 @@ export async function refreshAndStoreSource(
   return { status: result.ok ? 200 : 502, body };
 }
 
+/**
+ * Run a live fetch for one source without writing snapshots or mutating
+ * source_state. Used by POST /api/admin/test-source/:source.
+ */
+export async function testSourceLive(
+  sourceKey,
+  config,
+  { fetchImpl, env = process.env, now } = {},
+) {
+  const entry = SOURCES[sourceKey];
+  if (!entry) {
+    return {
+      status: 404,
+      body: { error: 'unknown_source', message: `There is no source named "${sourceKey}".` },
+    };
+  }
+
+  if (!entry.isEnabled(config)) {
+    return {
+      status: 503,
+      body: {
+        error: 'source_not_configured',
+        message: `${entry.label} is not enabled. Add its credentials and identifiers to enable it.`,
+      },
+    };
+  }
+
+  const startedAt = Date.now();
+  try {
+    const fetcherConfig = entry.buildFetcherConfig(config, env);
+    const result = await entry.fetch(fetcherConfig, {
+      fetchImpl,
+      ...(now ? { now: () => now() } : {}),
+    });
+    const latencyMs = Math.max(0, Date.now() - startedAt);
+    const sections = {};
+    if (result?.sections && typeof result.sections === 'object') {
+      for (const [key, section] of Object.entries(result.sections)) {
+        if (!section || typeof section !== 'object') continue;
+        sections[key] = {
+          ok: Boolean(section.ok),
+          ...(section.error ? { error: String(section.error) } : {}),
+        };
+      }
+    }
+    const ok = Boolean(result?.ok);
+    return {
+      status: 200,
+      body: {
+        source: sourceKey,
+        ok,
+        latencyMs,
+        sections,
+        error: ok ? null : summarizeErrors(result),
+      },
+    };
+  } catch (error) {
+    const latencyMs = Math.max(0, Date.now() - startedAt);
+    return {
+      status: 200,
+      body: {
+        source: sourceKey,
+        ok: false,
+        latencyMs,
+        sections: {},
+        error: error.message || String(error),
+      },
+    };
+  }
+}
+
 /** Allow tests (and callers) to inject a fetch implementation. */
 export function sourcesRouter(config, { fetchImpl, env = process.env, now } = {}) {
   const router = Router();
 
   router.use(requireAuth);
+
+  // Shared summary payload backing both the dashboard unified strip and the
+  // mobile widget endpoint. Registered before `/:source` so it is never shadowed.
+  router.get('/summary', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const baseline = req.query.baseline === '7d' ? '7d' : 'yesterday';
+    const snapshotsBySource = loadSummarySnapshots(config);
+    const summary = buildWidgetSummary(config, snapshotsBySource, {
+      now: now ? now() : new Date(),
+      baseline,
+    });
+    return res.json(summary);
+  });
 
   // Interactive Search Console keyword explorer endpoints. Registered before
   // `/:source` so they are never shadowed by the wildcard param.

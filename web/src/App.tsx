@@ -87,7 +87,7 @@ export function App() {
     return (
       <AppShell {...shellProps}>
         <ErrorBoundary label="Environment" resetKey={path}>
-          <AdminEnv csrfToken={auth.csrfToken} />
+          <AdminEnv csrfToken={auth.csrfToken} config={config} />
         </ErrorBoundary>
       </AppShell>
     );

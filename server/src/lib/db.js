@@ -464,3 +464,100 @@ export function pruneOldSnapshots(handle, { retentionDays = 14, now } = {}) {
 
   return { deleted: info.changes, cutoff };
 }
+
+/** List all annotations, newest date first (then newest id). */
+export function listAnnotations(handle) {
+  const db_ = handle || getDb();
+  const rows = db_
+    .prepare(
+      `SELECT id, date, label, category, notes, created_at
+         FROM annotations
+        ORDER BY date DESC, id DESC`,
+    )
+    .all();
+
+  return rows.map((row) => ({
+    id: row.id,
+    date: row.date,
+    label: row.label,
+    category: row.category,
+    notes: row.notes ?? null,
+    createdAt: row.created_at,
+  }));
+}
+
+/** Create a new annotation row and return the normalized record. */
+export function createAnnotation(
+  handle,
+  { date, label, category = 'general', notes = null, createdAt } = {},
+) {
+  const db_ = handle || getDb();
+  const stamp = createdAt || new Date().toISOString();
+  const info = db_
+    .prepare(
+      `INSERT INTO annotations (date, label, category, notes, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+    )
+    .run(date, label, category, notes ?? null, stamp);
+
+  return {
+    id: Number(info.lastInsertRowid),
+    date,
+    label,
+    category,
+    notes: notes ?? null,
+    createdAt: stamp,
+  };
+}
+
+/** Delete an annotation by id. Returns true if a row was removed. */
+export function deleteAnnotation(handle, id) {
+  const db_ = handle || getDb();
+  const info = db_.prepare('DELETE FROM annotations WHERE id = ?').run(id);
+  return info.changes > 0;
+}
+
+/**
+ * Basic storage diagnostics for the SQLite database: file size in bytes and
+ * snapshot counts/range grouped by source. Never returns file paths.
+ */
+export function getDbStats(handle) {
+  const db_ = handle || getDb();
+
+  let sizeBytes = 0;
+  try {
+    const dbList = db_.prepare('PRAGMA database_list').all();
+    const mainFile = dbList.find((entry) => entry.name === 'main')?.file;
+    if (mainFile) {
+      sizeBytes = fs.statSync(mainFile).size;
+    }
+  } catch {
+    sizeBytes = 0;
+  }
+
+  const rows = db_
+    .prepare(
+      `SELECT source,
+              COUNT(*) AS count,
+              MIN(fetched_at) AS oldest_at,
+              MAX(fetched_at) AS newest_at
+         FROM snapshots
+        GROUP BY source
+        ORDER BY source ASC`,
+    )
+    .all();
+
+  const bySource = {};
+  let totalSnapshots = 0;
+  for (const row of rows) {
+    const count = Number(row.count) || 0;
+    totalSnapshots += count;
+    bySource[row.source] = {
+      count,
+      oldestAt: row.oldest_at ?? null,
+      newestAt: row.newest_at ?? null,
+    };
+  }
+
+  return { sizeBytes, totalSnapshots, bySource };
+}
