@@ -140,24 +140,20 @@ async function loadSummary(url, bearerToken) {
 
 function makePalette(accentHex) {
   const accent = safeColor(accentHex, '#0b57d0');
-  const dark = typeof Device !== 'undefined' && Device.isUsingDarkAppearance();
   return {
     bg: Color.dynamic(new Color('#ffffff'), new Color('#14171c')),
     cardBg: Color.dynamic(new Color('#f3f6fc'), new Color('#1d222b')),
     divider: Color.dynamic(new Color('#e1e6ef'), new Color('#2b323f')),
-    track: Color.dynamic(new Color('#dde3ee'), new Color('#2d3544')),
     text: Color.dynamic(new Color('#1a1d24'), new Color('#f1f4f9')),
     muted: Color.dynamic(new Color('#5e6675'), new Color('#9aa3b2')),
     accent,
     good: Color.dynamic(new Color('#137333'), new Color('#5bb974')),
     bad: Color.dynamic(new Color('#c5221f'), new Color('#f28b82')),
-    tick: Color.dynamic(new Color('#1a1d24'), new Color('#ffffff')),
-    // DrawContext does not resolve Color.dynamic() to dark mode automatically,
-    // so provide concrete colors for offscreen ring rendering.
-    drawTrack: new Color(dark ? '#2d3544' : '#dde3ee'),
-    drawText: new Color(dark ? '#f1f4f9' : '#1a1d24'),
-    drawGood: new Color(dark ? '#5bb974' : '#137333'),
-    drawTick: new Color(dark ? '#ffffff' : '#1a1d24'),
+    // Translucent neutral slate works cleanly on both light and dark card
+    // surfaces inside DrawContext (where Color.dynamic doesn't resolve).
+    drawTrack: new Color('#8a94a6', 0.28),
+    drawGood: new Color('#34a853'),
+    drawTick: new Color('#8a94a6', 0.95),
   };
 }
 
@@ -183,13 +179,13 @@ function buildWidget(data, { family, fromCache, baseUrl }) {
   w.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000);
 
   if (family === 'small') {
-    w.setPadding(12, 12, 12, 12);
+    w.setPadding(14, 14, 14, 14);
     renderSmall(w, data, palette, fromCache);
   } else if (family === 'large') {
-    w.setPadding(14, 16, 14, 16);
+    w.setPadding(16, 18, 16, 18);
     renderLarge(w, data, palette, fromCache);
   } else {
-    w.setPadding(12, 14, 12, 14);
+    w.setPadding(16, 18, 16, 18);
     renderMedium(w, data, palette, fromCache);
   }
 
@@ -267,9 +263,10 @@ function renderSmall(w, data, palette, fromCache) {
 }
 
 function renderMedium(w, data, palette, fromCache) {
-  // Header
+  // Header (inset slightly from the rounded widget corners)
   const header = w.addStack();
   header.centerAlignContent();
+  header.setPadding(0, 4, 0, 4);
 
   const title = header.addText(data.companyName || 'Dashboard');
   title.font = Font.boldSystemFont(13);
@@ -278,17 +275,8 @@ function renderMedium(w, data, palette, fromCache) {
 
   header.addSpacer();
 
-  if (data.month) {
-    const monthPill = header.addText(
-      `Day ${data.month.dayOfMonth}/${data.month.daysInMonth} (${data.month.pct}%)`,
-    );
-    monthPill.font = Font.mediumSystemFont(10);
-    monthPill.textColor = palette.muted;
-    header.addSpacer(8);
-  }
-
   const stamp = header.addText(fromCache ? 'cached' : shortRelative(data.updatedAt));
-  stamp.font = Font.systemFont(10);
+  stamp.font = Font.mediumSystemFont(10);
   stamp.textColor = palette.muted;
 
   w.addSpacer(8);
@@ -302,13 +290,10 @@ function renderMedium(w, data, palette, fromCache) {
     return;
   }
 
-  // Adaptive grid: 2x2 for <=4 items, or 3-on-top + 2-on-bottom for 5 items
   const rows =
     items.length <= 2
       ? [items]
-      : items.length <= 4
-        ? [items.slice(0, 2), items.slice(2, 4)]
-        : [items.slice(0, 3), items.slice(3, 5)];
+      : [items.slice(0, 2), items.slice(2, 4)];
 
   for (let r = 0; r < rows.length; r++) {
     const rowStack = w.addStack();
@@ -320,78 +305,68 @@ function renderMedium(w, data, palette, fromCache) {
       card.layoutHorizontally();
       card.centerAlignContent();
       card.backgroundColor = palette.cardBg;
-      card.cornerRadius = 10;
-      card.setPadding(6, 8, 6, 8);
+      card.cornerRadius = 12;
+      card.setPadding(7, 10, 7, 10);
 
       if (item.progress) {
-        const ringImg = drawProgressRing(item.progress.ratio, item.progress.text, {
-          size: 32,
-          strokeWidth: 3.5,
-          markerRatio: item.pace ? item.pace.markerRatio : null,
-          palette,
-        });
-        const imgEl = card.addImage(ringImg);
-        imgEl.imageSize = new Size(32, 32);
-        card.addSpacer(7);
+        addProgressRing(card, item, { size: 36, strokeWidth: 3.5, palette });
+        card.addSpacer(8);
       }
 
       const col = card.addStack();
       col.layoutVertically();
 
       const lbl = col.addText(item.label);
-      lbl.font = Font.mediumSystemFont(10);
+      lbl.font = Font.mediumSystemFont(10.5);
       lbl.textColor = palette.muted;
       lbl.lineLimit = 1;
 
       const valRow = col.addStack();
       valRow.centerAlignContent();
       const val = valRow.addText(item.value);
-      val.font = Font.boldSystemFont(14);
+      val.font = Font.boldSystemFont(18);
       val.textColor = palette.text;
       val.lineLimit = 1;
-      val.minimumScaleFactor = 0.75;
+      val.minimumScaleFactor = 0.7;
 
       if (item.pace) {
         valRow.addSpacer(4);
         const pace = valRow.addText(compactDelta(item.pace.deltaText));
-        pace.font = Font.semiboldSystemFont(9);
+        pace.font = Font.semiboldSystemFont(10);
         pace.textColor = paceColor(item.pace.direction, palette);
         pace.lineLimit = 1;
-      }
-
-      if (item.mtd) {
-        const mtd = col.addText(`MTD ${item.mtd.value}`);
-        mtd.font = Font.systemFont(9);
-        mtd.textColor =
-          item.mtd.tone === 'good'
-            ? palette.good
-            : item.mtd.tone === 'bad'
-              ? palette.bad
-              : palette.muted;
-        mtd.lineLimit = 1;
       }
 
       card.addSpacer();
     }
 
-    if (r < rows.length - 1) w.addSpacer(6);
+    if (r < rows.length - 1) w.addSpacer(7);
   }
 
   w.addSpacer();
 
-  // Footer
-  if (data.month && data.month.net) {
+  // Footer (inset slightly from the rounded widget corners)
+  if (data.month && (data.month.net || data.month.dayOfMonth)) {
     const footer = w.addStack();
     footer.centerAlignContent();
-    const netText = footer.addText(`Net MTD: ${data.month.net.value}`);
-    netText.font = Font.boldSystemFont(11);
-    netText.textColor = data.month.net.negative ? palette.bad : palette.good;
+    footer.setPadding(0, 4, 0, 4);
+
+    if (data.month.net) {
+      const netText = footer.addText(`Net MTD: ${data.month.net.value}`);
+      netText.font = Font.boldSystemFont(11);
+      netText.textColor = data.month.net.negative ? palette.bad : palette.good;
+    }
+
     footer.addSpacer();
-    const breakdown = footer.addText(data.month.net.breakdown);
-    breakdown.font = Font.systemFont(10);
-    breakdown.textColor = palette.muted;
-    breakdown.lineLimit = 1;
-    breakdown.minimumScaleFactor = 0.8;
+
+    if (data.month.dayOfMonth) {
+      const monthPill = footer.addText(
+        `Day ${data.month.dayOfMonth}/${data.month.daysInMonth} · ${data.month.pct}%`,
+      );
+      monthPill.font = Font.mediumSystemFont(10);
+      monthPill.textColor = palette.muted;
+      monthPill.lineLimit = 1;
+    }
   }
 }
 
@@ -443,14 +418,7 @@ function renderLarge(w, data, palette, fromCache) {
     row.setPadding(7, 10, 7, 10);
 
     if (item.progress) {
-      const ringImg = drawProgressRing(item.progress.ratio, item.progress.text, {
-        size: 38,
-        strokeWidth: 4,
-        markerRatio: item.pace ? item.pace.markerRatio : null,
-        palette,
-      });
-      const imgEl = row.addImage(ringImg);
-      imgEl.imageSize = new Size(38, 38);
+      addProgressRing(row, item, { size: 38, strokeWidth: 4, palette });
       row.addSpacer(10);
     }
 
@@ -553,7 +521,33 @@ function buildErrorWidget(message, baseUrl) {
 
 /* ----------------------------- ring drawing ---------------------------- */
 
-function drawProgressRing(ratio, centerText, { size, strokeWidth, markerRatio, palette }) {
+function addProgressRing(parent, item, { size, strokeWidth, palette }) {
+  const ringImg = drawProgressRing(item.progress.ratio, {
+    size,
+    strokeWidth,
+    markerRatio: item.pace ? item.pace.markerRatio : null,
+    palette,
+  });
+
+  // Render the % label as a native Text node inside a fixed-size stack backed
+  // by the ring image so iOS resolves Color.dynamic() cleanly in Dark Mode.
+  const box = parent.addStack();
+  box.size = new Size(size, size);
+  box.backgroundImage = ringImg;
+  box.centerAlignContent();
+  box.addSpacer();
+
+  const label = box.addText(String(item.progress.text || ''));
+  label.font = Font.boldSystemFont(size >= 38 ? 9.5 : 8.5);
+  label.textColor = palette.text;
+  label.centerAlignText();
+  label.lineLimit = 1;
+  label.minimumScaleFactor = 0.7;
+
+  box.addSpacer();
+}
+
+function drawProgressRing(ratio, { size, strokeWidth, markerRatio, palette }) {
   const ctx = new DrawContext();
   ctx.size = new Size(size, size);
   ctx.opaque = false;
@@ -601,17 +595,6 @@ function drawProgressRing(ratio, centerText, { size, strokeWidth, markerRatio, p
     ctx.setLineWidth(1.6);
     ctx.strokePath();
   }
-
-  // Center percentage label
-  const fontSize = size >= 36 ? 9.5 : 8.5;
-  ctx.setFont(Font.boldSystemFont(fontSize));
-  ctx.setTextColor(palette.drawText);
-  ctx.setTextAlignedCenter();
-  const textHeight = fontSize + 3;
-  ctx.drawTextInRect(
-    String(centerText || ''),
-    new Rect(0, cy - textHeight / 2, size, textHeight),
-  );
 
   return ctx.getImage();
 }
