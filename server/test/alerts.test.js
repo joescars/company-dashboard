@@ -307,6 +307,12 @@ test('OpenRouter credits/budget, AdSense health alerts, and source fail streaks 
             ok: true,
             alerts: [
               { id: 'ads-txt-missing', severity: 'SEVERE', type: 'POLICY', message: 'ads.txt missing' },
+              {
+                code: 'ctr_spike',
+                severity: 'warn',
+                label: 'CTR spike',
+                detail: 'CTR 4.2% vs 1.5% baseline',
+              },
             ],
           },
         },
@@ -339,13 +345,19 @@ test('OpenRouter credits/budget, AdSense health alerts, and source fail streaks 
     const ruleKeys = res.sent.map((entry) => entry.ruleKey).sort();
     assert.deepEqual(ruleKeys, [
       'adsense_health:ads_txt_missing',
+      'adsense_health:ctr_spike',
       'openrouter_low_credits',
       'openrouter_monthly_budget',
       'source_fail:ga4',
     ]);
-    assert.equal(calls.length, 4);
+    assert.equal(calls.length, 5);
     assert.equal(calls[0].init.headers.Priority, 'high');
     assert.ok(calls.some((call) => call.init.body.includes('HTTP 503')));
+    const ctrCall = calls.find((call) => call.init.headers.Title.includes('CTR spike'));
+    assert.ok(ctrCall, 'expected Issue #22 CTR spike alert title to be preserved');
+    assert.equal(ctrCall.init.headers.Priority, 'high');
+    assert.ok(ctrCall.init.body.includes('CTR 4.2% vs 1.5% baseline'));
+    assert.ok(ctrCall.init.body.includes('Code: ctr_spike'));
   } finally {
     closeDb();
     fs.rmSync(dir, { recursive: true, force: true });

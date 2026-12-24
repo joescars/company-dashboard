@@ -381,17 +381,19 @@ export async function evaluateAlertsAndDigest(
       const isObj = typeof item === 'object';
       const rawId = isObj ? (item.id ?? item.name ?? item.type ?? item.code ?? String(i)) : String(i);
       const ruleKey = `adsense_health:${slugify(rawId) || i}`;
+      const rawTitle = isObj ? (item.title ?? item.label) : null;
+      const rawType = isObj ? (item.type ?? item.code) : null;
       const messageText = isObj
-        ? String(item.message ?? item.title ?? item.type ?? 'AdSense account alert')
+        ? String(item.detail ?? item.message ?? item.label ?? item.title ?? item.type ?? 'AdSense account alert')
         : String(item);
       const severity = isObj ? mapAdSenseSeverity(item.severity) : 'warning';
-      const summary = `AdSense alert: ${messageText}`;
+      const summary = `AdSense alert: ${rawTitle ? `${rawTitle} — ${messageText}` : messageText}`;
       await dispatch({
         ruleKey,
         severity,
-        title: isObj && item.title ? `AdSense: ${item.title}` : 'AdSense Health Alert',
+        title: rawTitle ? `AdSense: ${rawTitle}` : 'AdSense Health Alert',
         message: messageText,
-        details: isObj && item.type ? [{ label: 'Type', value: item.type }] : null,
+        details: rawType ? [{ label: item.type ? 'Type' : 'Code', value: rawType }] : null,
         summary,
       });
     }
