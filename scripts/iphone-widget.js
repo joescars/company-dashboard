@@ -140,6 +140,7 @@ async function loadSummary(url, bearerToken) {
 
 function makePalette(accentHex) {
   const accent = safeColor(accentHex, '#0b57d0');
+  const dark = typeof Device !== 'undefined' && Device.isUsingDarkAppearance();
   return {
     bg: Color.dynamic(new Color('#ffffff'), new Color('#14171c')),
     cardBg: Color.dynamic(new Color('#f3f6fc'), new Color('#1d222b')),
@@ -151,6 +152,12 @@ function makePalette(accentHex) {
     good: Color.dynamic(new Color('#137333'), new Color('#5bb974')),
     bad: Color.dynamic(new Color('#c5221f'), new Color('#f28b82')),
     tick: Color.dynamic(new Color('#1a1d24'), new Color('#ffffff')),
+    // DrawContext does not resolve Color.dynamic() to dark mode automatically,
+    // so provide concrete colors for offscreen ring rendering.
+    drawTrack: new Color(dark ? '#2d3544' : '#dde3ee'),
+    drawText: new Color(dark ? '#f1f4f9' : '#1a1d24'),
+    drawGood: new Color(dark ? '#5bb974' : '#137333'),
+    drawTick: new Color(dark ? '#ffffff' : '#1a1d24'),
   };
 }
 
@@ -204,7 +211,7 @@ function renderSmall(w, data, palette, fromCache) {
 
   w.addSpacer(6);
 
-  const items = (data.items || []).slice(0, 4);
+  const items = visibleItems(data).slice(0, 4);
   if (items.length === 0) {
     const empty = w.addText('No stats yet');
     empty.font = Font.systemFont(12);
@@ -286,7 +293,7 @@ function renderMedium(w, data, palette, fromCache) {
 
   w.addSpacer(8);
 
-  const items = (data.items || []).slice(0, 5);
+  const items = visibleItems(data).slice(0, 4);
   if (items.length === 0) {
     const empty = w.addText('No data fetched yet. Open the dashboard to refresh.');
     empty.font = Font.systemFont(12);
@@ -417,7 +424,7 @@ function renderLarge(w, data, palette, fromCache) {
 
   w.addSpacer(10);
 
-  const items = (data.items || []).slice(0, 5);
+  const items = visibleItems(data).slice(0, 4);
   if (items.length === 0) {
     const empty = w.addText('No data fetched yet. Open the dashboard to refresh.');
     empty.font = Font.systemFont(13);
@@ -471,7 +478,7 @@ function renderLarge(w, data, palette, fromCache) {
     }
 
     const subText = item.pace
-      ? `${item.pace.yesterdayValue} same time yest. · ${item.hint}`
+      ? `${item.pace.yesterdayValue} same time · ${String(item.hint || '').replace(' full yesterday', ' yest.')}`
       : item.hint;
     if (subText) {
       const hint = left.addText(subText);
@@ -559,7 +566,7 @@ function drawProgressRing(ratio, centerText, { size, strokeWidth, markerRatio, p
   const beat = Number(ratio) >= 1;
 
   // Track circle
-  ctx.setStrokeColor(palette.track);
+  ctx.setStrokeColor(palette.drawTrack);
   ctx.setLineWidth(strokeWidth);
   ctx.strokeEllipse(new Rect(cx - radius, cy - radius, radius * 2, radius * 2));
 
@@ -577,7 +584,7 @@ function drawProgressRing(ratio, centerText, { size, strokeWidth, markerRatio, p
       else path.addLine(new Point(x, y));
     }
     ctx.addPath(path);
-    ctx.setStrokeColor(beat ? palette.good : palette.accent);
+    ctx.setStrokeColor(beat ? palette.drawGood : palette.accent);
     ctx.setLineWidth(strokeWidth);
     ctx.strokePath();
   }
@@ -590,7 +597,7 @@ function drawProgressRing(ratio, centerText, { size, strokeWidth, markerRatio, p
     tick.move(new Point(cx + (radius - 2.5) * Math.cos(angle), cy + (radius - 2.5) * Math.sin(angle)));
     tick.addLine(new Point(cx + (radius + 2.5) * Math.cos(angle), cy + (radius + 2.5) * Math.sin(angle)));
     ctx.addPath(tick);
-    ctx.setStrokeColor(palette.tick);
+    ctx.setStrokeColor(palette.drawTick);
     ctx.setLineWidth(1.6);
     ctx.strokePath();
   }
@@ -598,7 +605,7 @@ function drawProgressRing(ratio, centerText, { size, strokeWidth, markerRatio, p
   // Center percentage label
   const fontSize = size >= 36 ? 9.5 : 8.5;
   ctx.setFont(Font.boldSystemFont(fontSize));
-  ctx.setTextColor(palette.text);
+  ctx.setTextColor(palette.drawText);
   ctx.setTextAlignedCenter();
   const textHeight = fontSize + 3;
   ctx.drawTextInRect(
@@ -610,6 +617,10 @@ function drawProgressRing(ratio, centerText, { size, strokeWidth, markerRatio, p
 }
 
 /* ------------------------------- helpers ------------------------------- */
+
+function visibleItems(data) {
+  return (data.items || []).filter((item) => item.key !== 'aiSpend');
+}
 
 function paceColor(direction, palette) {
   if (direction === 'up') return palette.good;
