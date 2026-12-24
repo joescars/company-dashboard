@@ -1,16 +1,30 @@
 import { evaluateAlertsAndDigest } from './alerts.js';
-import { latestSnapshot } from './db.js';
+import { latestSnapshot, pruneOldSnapshots } from './db.js';
 import { listEnabledSources, refreshAndStoreSource } from '../routes/sources.js';
 
 /**
  * Lightweight background poller that refreshes enabled sources every 30 minutes
  * (configurable via POLL_INTERVAL_MINUTES; set 0 to disable) so SQLite always
  * has ~24h-ago snapshots for "same time yesterday" pace comparisons even when
- * no browser tab is open.
+ * no browser tab is open. Also prunes old snapshots once per day.
  */
 
 export const DEFAULT_POLL_INTERVAL_MS = 30 * 60 * 1000;
+export const DEFAULT_SNAPSHOT_RETENTION_DAYS = 14;
+export const MIN_SNAPSHOT_RETENTION_DAYS = 8;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const FRESHNESS_SLACK_MS = 60 * 1000;
+
+export function resolveSnapshotRetentionDays(env = process.env) {
+  const raw = env.SNAPSHOT_RETENTION_DAYS;
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return DEFAULT_SNAPSHOT_RETENTION_DAYS;
+  }
+  const days = Number(raw);
+  if (!Number.isFinite(days)) return DEFAULT_SNAPSHOT_RETENTION_DAYS;
+  if (days <= 0) return 0;
+  return Math.max(MIN_SNAPSHOT_RETENTION_DAYS, Math.round(days));
+}
 
 export function resolvePollIntervalMs(env = process.env) {
   const raw = env.POLL_INTERVAL_MINUTES;
@@ -29,6 +43,7 @@ export function startSourcePoller(
     initialDelayMs = 60 * 1000,
     fetchImpl,
     env = process.env,
+    retentionDays = resolveSnapshotRetentionDays(env),
     now = () => new Date(),
     refreshSource = refreshAndStoreSource,
     evaluateAlerts = evaluateAlertsAndDigest,
@@ -37,6 +52,7 @@ export function startSourcePoller(
 ) {
   let stopped = false;
   let running = false;
+  let lastPruneMs = null;
   let delayTimer = null;
   let intervalTimer = null;
   const failStreaks = new Map();
@@ -87,6 +103,21 @@ export function startSourcePoller(
           await evaluateAlerts(config, { env, now, fetchImpl, failStreaks, log });
         } catch (error) {
           log?.warn?.(`[poller] alert evaluation error: ${error.message}`);
+        }
+      }
+
+      if (retentionDays > 0 && (lastPruneMs === null || currentMs - lastPruneMs >= DAY_MS)) {
+        try {
+          const pruned = pruneOldSnapshots(null, {
+            retentionDays,
+            now: new Date(currentMs),
+          });
+          lastPruneMs = currentMs;
+          if (pruned.deleted > 0) {
+            log?.info?.(`[poller] pruned ${pruned.deleted} old snapshot(s) (retention=${retentionDays}d)`);
+          }
+        } catch (error) {
+          log?.warn?.(`[poller] snapshot prune failed: ${error.message}`);
         }
       }
     } finally {

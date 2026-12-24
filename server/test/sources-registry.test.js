@@ -27,7 +27,7 @@ process.env.NODE_ENV = 'test';
 const { loadConfig } = await import('../src/lib/config.js');
 const { csrfProtection } = await import('../src/middleware/auth.js');
 const { sourcesRouter } = await import('../src/routes/sources.js');
-const { getDb, runMigrations, saveSnapshot } = await import('../src/lib/db.js');
+const { getDb, runMigrations, saveSnapshot, upsertDailyRollup } = await import('../src/lib/db.js');
 const express = (await import('express')).default;
 
 runMigrations(getDb());
@@ -219,4 +219,61 @@ test('GET /api/sources/:source attaches sameTimeYesterday from ~24h before the l
   assert.ok(body.sameTimeYesterday, 'sameTimeYesterday is populated');
   assert.equal(body.sameTimeYesterday.fetchedAt, '2026-07-01T14:05:00.000Z');
   assert.deepEqual(body.sameTimeYesterday.payload, { ok: true, amount: 2.2 });
+});
+
+test('GET /api/sources/:source attaches sameTimeLastWeek from ~7d before the latest snapshot', async () => {
+  const db = getDb();
+  saveSnapshot(db, 'adsense', { ok: true, amount: 1.4 }, { fetchedAt: '2026-06-25T14:15:00.000Z' });
+  saveSnapshot(db, 'adsense', { ok: true, amount: 2.2 }, { fetchedAt: '2026-07-01T14:05:00.000Z' });
+  saveSnapshot(db, 'adsense', { ok: true, amount: 3.0 }, { fetchedAt: '2026-07-02T14:00:00.000Z' });
+
+  const config = configWithEnv(NEUTRAL);
+  const body = await withApp(config, async (base) => {
+    const response = await fetch(`${base}/api/sources/adsense`);
+    assert.equal(response.status, 200);
+    return response.json();
+  });
+
+  assert.ok(body.sameTimeLastWeek, 'sameTimeLastWeek is populated');
+  assert.equal(body.sameTimeLastWeek.fetchedAt, '2026-06-25T14:15:00.000Z');
+  assert.deepEqual(body.sameTimeLastWeek.payload, { ok: true, amount: 1.4 });
+});
+
+test('GET /api/sources/history merges daily_rollups and clamps days to 7..365', async () => {
+  const db = getDb();
+  const today = new Date().toISOString().slice(0, 10);
+  const d = new Date(`${today}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 2);
+  const twoDaysAgo = d.toISOString().slice(0, 10);
+
+  upsertDailyRollup(db, twoDaysAgo, 'ga4', { totalUsers: 400, sessions: 500, screenPageViews: 1200 });
+  upsertDailyRollup(db, twoDaysAgo, 'simpleAnalytics', { visitors: 380, pageviews: 1100 });
+  upsertDailyRollup(db, twoDaysAgo, 'searchConsole', { clicks: 90, impressions: 1800, ctr: 0.05, position: 7.2 });
+  upsertDailyRollup(db, twoDaysAgo, 'adsense', { estimatedEarnings: 8.75, pageViews: 1150, impressions: 2200, clicks: 5, rpm: 7.6 });
+  upsertDailyRollup(db, twoDaysAgo, 'openrouter', { usage: 1.25 });
+  upsertDailyRollup(db, twoDaysAgo, 'cloudflare', { requests: 10000, cachedRequests: 8000, threats: 12, wafEvents: 34 });
+
+  const config = configWithEnv(NEUTRAL);
+  await withApp(config, async (base) => {
+    const defRes = await fetch(`${base}/api/sources/history`);
+    assert.equal(defRes.status, 200);
+    const defBody = await defRes.json();
+    assert.equal(defBody.days, 90);
+    const row = defBody.series.find((pt) => pt.date === twoDaysAgo);
+    assert.deepEqual(row, {
+      date: twoDaysAgo,
+      visitors: 400,
+      pageviews: 1200,
+      clicks: 90,
+      adRevenue: 8.75,
+      aiSpend: 1.25,
+      wafEvents: 34,
+    });
+
+    const lowRes = await fetch(`${base}/api/sources/history?days=2`);
+    assert.equal((await lowRes.json()).days, 7);
+
+    const highRes = await fetch(`${base}/api/sources/history?days=999`);
+    assert.equal((await highRes.json()).days, 365);
+  });
 });

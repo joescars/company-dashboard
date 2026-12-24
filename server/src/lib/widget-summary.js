@@ -22,10 +22,15 @@ export const SUMMARY_SOURCES = [
   'openrouter',
 ];
 
-export function buildWidgetSummary(config, snapshotsBySource, { now = new Date() } = {}) {
+export function buildWidgetSummary(
+  config,
+  snapshotsBySource,
+  { now = new Date(), baseline = 'yesterday' } = {},
+) {
   const timeZone = config?.timeZone ?? 'UTC';
+  const resolvedBaseline = baseline === '7d' ? '7d' : 'yesterday';
   const monthMtd = buildMonthMtd(snapshotsBySource, { now, timeZone });
-  const items = buildSummaryItems(snapshotsBySource, monthMtd);
+  const items = buildSummaryItems(snapshotsBySource, monthMtd, { baseline: resolvedBaseline });
 
   const timestamps = Object.values(snapshotsBySource)
     .map((entry) => entry?.fetchedAt)
@@ -39,6 +44,7 @@ export function buildWidgetSummary(config, snapshotsBySource, { now = new Date()
     accent: config?.theme?.accent ?? '#0b57d0',
     timeZone,
     updatedAt,
+    baseline: resolvedBaseline,
     month: {
       label: monthMtd.monthFullLabel,
       shortLabel: monthMtd.mtdLabel,
@@ -46,6 +52,7 @@ export function buildWidgetSummary(config, snapshotsBySource, { now = new Date()
       daysInMonth: monthMtd.daysInMonth,
       pct: monthMtd.monthPct,
       net: monthMtd.net ?? null,
+      projected: monthMtd.projected ?? null,
     },
     items,
   };
@@ -182,6 +189,20 @@ function buildMonthMtd(snapshots, { now, timeZone }) {
     };
   }
 
+  let projected = null;
+  if (dayOfMonth >= 3 && (adRevenueNum !== null || orTotal !== null)) {
+    const multiplier = daysInMonth / dayOfMonth;
+    const round2 = (v) => Math.round((v + Number.EPSILON) * 100) / 100;
+    projected = {
+      adRevenue: adRevenueNum !== null ? round2(adRevenueNum * multiplier) : null,
+      openrouter: orTotal !== null ? round2(orTotal * multiplier) : null,
+      net:
+        adRevenueNum !== null
+          ? round2((adRevenueNum - (orTotal ?? 0)) * multiplier)
+          : null,
+    };
+  }
+
   return {
     monthFullLabel,
     mtdLabel,
@@ -194,16 +215,19 @@ function buildMonthMtd(snapshots, { now, timeZone }) {
     adRevenue: adRevenueMtd,
     aiSpend: aiSpendMtd,
     net,
+    projected,
   };
 }
 
 /* ------------------------------ headline ------------------------------ */
 
-function buildSummaryItems(snapshots, monthMtd) {
+function buildSummaryItems(snapshots, monthMtd, { baseline = 'yesterday' } = {}) {
   const items = [];
+  const prevFor = (key) =>
+    baseline === '7d' ? snapshots[key]?.sameTimeLastWeek : snapshots[key]?.sameTimeYesterday;
 
   const ga4 = snapshots.ga4?.data;
-  const ga4Prev = snapshots.ga4?.sameTimeYesterday;
+  const ga4Prev = prevFor('ga4');
   const ga4PrevPayload = ga4Prev?.payload;
   const sa = snapshots.simpleAnalytics?.data;
 
@@ -274,7 +298,7 @@ function buildSummaryItems(snapshots, monthMtd) {
   }
 
   const gsc = snapshots.searchConsole?.data;
-  const gscPrev = snapshots.searchConsole?.sameTimeYesterday;
+  const gscPrev = prevFor('searchConsole');
   const gscPrevPayload = gscPrev?.payload;
   if (gsc?.daily?.today || gsc?.daily?.yesterday) {
     const todayClicks = gsc.daily.today ? count(gsc.daily.today.clicks) : 'Pending';
@@ -326,7 +350,7 @@ function buildSummaryItems(snapshots, monthMtd) {
   }
 
   const ads = snapshots.adsense?.data;
-  const adsPrev = snapshots.adsense?.sameTimeYesterday;
+  const adsPrev = prevFor('adsense');
   const adsPrevPayload = adsPrev?.payload;
   const adsDaily = ads?.sections?.daily;
   const adsSummary = ads?.sections?.summary;

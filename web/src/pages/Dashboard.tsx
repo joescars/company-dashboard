@@ -5,12 +5,15 @@ import {
   type AzurePayload,
   type CloudflarePayload,
   type Ga4Payload,
+  type HistoryPoint,
+  type HistoryResponse,
   type OpenRouterPayload,
   type PublicConfig,
   type SearchConsolePayload,
   type SimpleAnalyticsPayload,
   type SourceEnvelope,
   type SourceKey,
+  fetchHistory,
   fetchSource,
   refreshSource,
 } from '../lib/api.js';
@@ -66,6 +69,19 @@ const SOURCE_ORDER: { key: SourceKey; title: string }[] = [
 ];
 
 const AUTO_REFRESH_MS = 10 * 60 * 1000;
+const PACE_BASELINE_STORAGE_KEY = 'dashboard.paceBaseline';
+
+type PaceBaseline = 'yesterday' | '7d';
+type HistoryDays = 30 | 90 | 365;
+
+function readInitialPaceBaseline(): PaceBaseline {
+  try {
+    const saved = window.localStorage.getItem(PACE_BASELINE_STORAGE_KEY);
+    return saved === '7d' ? '7d' : 'yesterday';
+  } catch {
+    return 'yesterday';
+  }
+}
 
 export function Dashboard({
   config,
@@ -78,8 +94,22 @@ export function Dashboard({
 }) {
   const [states, setStates] = useState<Record<string, SourceState>>({});
   const [refreshingAll, setRefreshingAll] = useState(false);
+  const [paceBaseline, setPaceBaseline] = useState<PaceBaseline>(readInitialPaceBaseline);
+  const [historyDays, setHistoryDays] = useState<HistoryDays>(90);
+  const [history, setHistory] = useState<HistoryResponse | null>(null);
+  const [trendsExpanded, setTrendsExpanded] = useState(false);
+  const [hasLongHistory, setHasLongHistory] = useState(false);
   const mounted = useRef(true);
   const refreshingRef = useRef(false);
+
+  const handleBaselineChange = useCallback((next: PaceBaseline) => {
+    setPaceBaseline(next);
+    try {
+      window.localStorage.setItem(PACE_BASELINE_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage quota or private-mode errors.
+    }
+  }, []);
 
   const enabledSources = useMemo(
     () => SOURCE_ORDER.filter((source) => config.sources?.[source.key]?.enabled),
@@ -124,6 +154,26 @@ export function Dashboard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabledSources.map((source) => source.key).join(',')]);
 
+  useEffect(() => {
+    if (enabledSources.length === 0) return;
+    let cancelled = false;
+    fetchHistory(historyDays)
+      .then((res) => {
+        if (cancelled) return;
+        setHistory(res);
+        if (res.series.length >= 7) {
+          setHasLongHistory(true);
+        }
+      })
+      .catch(() => {
+        // Long-range trends are progressive enhancement; fail silently.
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [historyDays, enabledSources.map((source) => source.key).join(',')]);
+
   const refreshOne = useCallback(
     async (key: SourceKey) => {
       setStates((previous) => ({
@@ -165,6 +215,9 @@ export function Dashboard({
                 sameTimeYesterday: keepPreviousData
                   ? (prevEnvelope!.sameTimeYesterday ?? null)
                   : (result.sameTimeYesterday ?? null),
+                sameTimeLastWeek: keepPreviousData
+                  ? (prevEnvelope!.sameTimeLastWeek ?? null)
+                  : (result.sameTimeLastWeek ?? null),
               } as SourceEnvelope<unknown>,
             },
           };
@@ -254,17 +307,45 @@ export function Dashboard({
   }, [onRefreshActionChange]);
 
   const monthMtd = useMemo(() => buildMonthMtd(states), [states]);
-  const summary = useMemo(() => buildSummary(states, monthMtd), [states, monthMtd]);
+  const summary = useMemo(
+    () => buildSummary(states, monthMtd, paceBaseline),
+    [states, monthMtd, paceBaseline],
+  );
   const trafficQuality = useMemo(
     () => buildTrafficQuality(config, states),
     [config, states],
   );
+  const baselineShortLabel = paceBaseline === '7d' ? 'same time 7d ago' : 'same time yest.';
 
   return (
     <div className="dashboard">
 
       {summary.length > 0 ? (
         <section className="unified-strip" aria-label="Today and current month summary">
+          <div className="unified-strip__header">
+            <span className="unified-strip__header-label">Today&apos;s pace</span>
+            <div className="baseline-toggle" role="group" aria-label="Pace comparison baseline">
+              <button
+                type="button"
+                className="baseline-toggle__btn"
+                data-active={paceBaseline === 'yesterday' ? 'true' : undefined}
+                aria-pressed={paceBaseline === 'yesterday'}
+                onClick={() => handleBaselineChange('yesterday')}
+              >
+                vs. Yesterday
+              </button>
+              <button
+                type="button"
+                className="baseline-toggle__btn"
+                data-active={paceBaseline === '7d' ? 'true' : undefined}
+                aria-pressed={paceBaseline === '7d'}
+                onClick={() => handleBaselineChange('7d')}
+              >
+                vs. 7d ago
+              </button>
+            </div>
+          </div>
+
           <div className="unified-strip__daily">
             {summary.map((item) => (
               <div className="unified-strip__cell" key={item.label}>
@@ -295,7 +376,7 @@ export function Dashboard({
                     {item.pace ? (
                       <>
                         <span className="summary-strip__hint" title={item.pace.tooltip}>
-                          {item.pace.yesterdayValue} same time yest.
+                          {item.pace.yesterdayValue} {baselineShortLabel}
                         </span>
                         <span className="summary-strip__subhint">{item.hint}</span>
                       </>
@@ -337,15 +418,22 @@ export function Dashboard({
               </div>
               <span>{monthMtd.monthPct}% through month</span>
             </div>
-            {monthMtd.net ? (
-              <span
-                className="unified-strip__net"
-                data-negative={monthMtd.net.negative ? 'true' : undefined}
-                title={monthMtd.net.tooltip}
-              >
-                Net MTD: {monthMtd.net.value} ({monthMtd.net.breakdown})
-              </span>
-            ) : null}
+            <div className="unified-strip__footer-right">
+              {monthMtd.projected ? (
+                <span className="unified-strip__eom" title={monthMtd.projected.tooltip}>
+                  Est. EOM: {monthMtd.projected.adRevenue} ad rev · {monthMtd.projected.net} net
+                </span>
+              ) : null}
+              {monthMtd.net ? (
+                <span
+                  className="unified-strip__net"
+                  data-negative={monthMtd.net.negative ? 'true' : undefined}
+                  title={monthMtd.net.tooltip}
+                >
+                  Net MTD: {monthMtd.net.value} ({monthMtd.net.breakdown})
+                </span>
+              ) : null}
+            </div>
           </div>
         </section>
       ) : null}
@@ -363,6 +451,16 @@ export function Dashboard({
             ))}
           </div>
         </section>
+      ) : null}
+
+      {hasLongHistory && history ? (
+        <LongRangeTrendsCard
+          history={history}
+          days={historyDays}
+          expanded={trendsExpanded}
+          onToggleExpanded={() => setTrendsExpanded((prev) => !prev)}
+          onDaysChange={setHistoryDays}
+        />
       ) : null}
 
       {enabledSources.length === 0 ? (
@@ -437,6 +535,11 @@ type MonthMtdData = {
     value: string;
     breakdown: string;
     negative: boolean;
+    tooltip: string;
+  };
+  projected?: {
+    adRevenue: string;
+    net: string;
     tooltip: string;
   };
 };
@@ -605,6 +708,20 @@ function buildMonthMtd(states: Record<string, SourceState>): MonthMtdData {
     };
   }
 
+  let projected: MonthMtdData['projected'];
+  if (dayOfMonth >= 3 && adRevenueNum !== null) {
+    const multiplier = daysInMonth / dayOfMonth;
+    const currency = adCurrency ?? spendCurrency;
+    const projAd = adRevenueNum * multiplier;
+    const projNet = (adRevenueNum - (orTotal ?? 0)) * multiplier;
+    const pct = Math.round((dayOfMonth / daysInMonth) * 100);
+    projected = {
+      adRevenue: money(projAd, currency),
+      net: `${projNet >= 0 ? '+' : ''}${money(projNet, currency)}`,
+      tooltip: `Linear run-rate projection using ${dayOfMonth}/${daysInMonth} days elapsed (${pct}%): MTD × (${daysInMonth} / ${dayOfMonth})`,
+    };
+  }
+
   return {
     monthFullLabel,
     mtdLabel,
@@ -617,6 +734,7 @@ function buildMonthMtd(states: Record<string, SourceState>): MonthMtdData {
     adRevenue: adRevenueMtd,
     aiSpend: aiSpendMtd,
     net,
+    projected,
   };
 }
 
@@ -765,11 +883,19 @@ function ProgressRing({
  * on the page — it never triggers a fetch, and a source that has no data is
  * simply absent rather than showing a zero that implies "no traffic".
  */
-function buildSummary(states: Record<string, SourceState>, monthMtd: MonthMtdData): SummaryItem[] {
+function buildSummary(
+  states: Record<string, SourceState>,
+  monthMtd: MonthMtdData,
+  baseline: PaceBaseline = 'yesterday',
+): SummaryItem[] {
   const items: SummaryItem[] = [];
+  const prevFor = (key: SourceKey) =>
+    baseline === '7d'
+      ? states[key]?.envelope?.sameTimeLastWeek
+      : states[key]?.envelope?.sameTimeYesterday;
 
   const ga4 = states.ga4?.envelope?.data as Ga4Payload | null | undefined;
-  const ga4Prev = states.ga4?.envelope?.sameTimeYesterday;
+  const ga4Prev = prevFor('ga4');
   const ga4PrevPayload = ga4Prev?.payload as Ga4Payload | null | undefined;
   const sa = states.simpleAnalytics?.envelope?.data as SimpleAnalyticsPayload | null | undefined;
   if (ga4?.sections?.daily?.ok) {
@@ -827,7 +953,7 @@ function buildSummary(states: Record<string, SourceState>, monthMtd: MonthMtdDat
   }
 
   const gsc = states.searchConsole?.envelope?.data as SearchConsolePayload | null | undefined;
-  const gscPrev = states.searchConsole?.envelope?.sameTimeYesterday;
+  const gscPrev = prevFor('searchConsole');
   const gscPrevPayload = gscPrev?.payload as SearchConsolePayload | null | undefined;
   if (gsc?.daily?.today || gsc?.daily?.yesterday) {
     const todayClicks = gsc.daily.today ? count(gsc.daily.today.clicks) : 'Pending';
@@ -870,7 +996,7 @@ function buildSummary(states: Record<string, SourceState>, monthMtd: MonthMtdDat
   }
 
   const ads = states.adsense?.envelope?.data as AdSensePayload | null | undefined;
-  const adsPrev = states.adsense?.envelope?.sameTimeYesterday;
+  const adsPrev = prevFor('adsense');
   const adsPrevPayload = adsPrev?.payload as AdSensePayload | null | undefined;
   const adsDaily = ads?.sections?.daily;
   const adsSummary = ads?.sections?.summary;
@@ -1140,4 +1266,159 @@ function renderPanel(key: SourceKey, payload: unknown) {
     default:
       return null;
   }
+}
+
+/* ------------------------ long-range trends ------------------------ */
+
+const TREND_METRICS: {
+  key: keyof Omit<HistoryPoint, 'date'>;
+  label: string;
+  format: (value: number) => string;
+}[] = [
+  { key: 'visitors', label: 'Visitors', format: (v) => count(v) },
+  { key: 'pageviews', label: 'Page views', format: (v) => count(v) },
+  { key: 'clicks', label: 'Search clicks', format: (v) => count(v) },
+  { key: 'adRevenue', label: 'Ad revenue', format: (v) => money(v, 'USD') },
+  { key: 'aiSpend', label: 'AI spend', format: (v) => money(v, 'USD') },
+  { key: 'wafEvents', label: 'WAF events', format: (v) => count(v) },
+];
+
+const HISTORY_RANGE_OPTIONS: { days: HistoryDays; label: string }[] = [
+  { days: 30, label: '30d' },
+  { days: 90, label: '90d' },
+  { days: 365, label: '1y' },
+];
+
+function TrendSparkline({ values }: { values: number[] }) {
+  if (values.length < 2) return null;
+  const width = 220;
+  const height = 44;
+  const pad = 3;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = max - min || 1;
+  const stepX = (width - pad * 2) / (values.length - 1);
+  const points = values
+    .map((val, idx) => {
+      const x = pad + idx * stepX;
+      const y = height - pad - ((val - min) / span) * (height - pad * 2);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(' ');
+  const lastX = pad + (values.length - 1) * stepX;
+  const lastY = height - pad - ((values[values.length - 1] - min) / span) * (height - pad * 2);
+
+  return (
+    <svg
+      className="sparkline"
+      viewBox={`0 0 ${width} ${height}`}
+      height={height}
+      preserveAspectRatio="none"
+      aria-hidden="true"
+    >
+      <polyline className="sparkline__line" fill="none" points={points} />
+      <circle className="sparkline__dot" cx={lastX} cy={lastY} r={2.5} />
+    </svg>
+  );
+}
+
+function shortIsoDate(value: string): string {
+  const date = new Date(`${value.slice(0, 10)}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
+
+function LongRangeTrendsCard({
+  history,
+  days,
+  expanded,
+  onToggleExpanded,
+  onDaysChange,
+}: {
+  history: HistoryResponse;
+  days: HistoryDays;
+  expanded: boolean;
+  onToggleExpanded: () => void;
+  onDaysChange: (days: HistoryDays) => void;
+}) {
+  const cards = useMemo(() => {
+    return TREND_METRICS.map((metric) => {
+      const points = history.series
+        .map((row) => ({ date: row.date, value: num(row[metric.key]) }))
+        .filter((pt): pt is { date: string; value: number } => pt.value !== null);
+      if (points.length === 0) return null;
+      const values = points.map((pt) => pt.value);
+      const total = values.reduce((sum, v) => sum + v, 0);
+      const latest = values[values.length - 1];
+      return {
+        ...metric,
+        points,
+        values,
+        total,
+        latest,
+      };
+    }).filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+  }, [history.series]);
+
+  if (cards.length === 0) return null;
+
+  return (
+    <section className="md-card trends-card" aria-label="Long-range trends">
+      <div className="trends-card__head">
+        <div className="trends-card__titles">
+          <h2 className="source-card__title">Long-range trends</h2>
+          <p className="source-card__subtitle">
+            {history.series.length} daily rollup{history.series.length === 1 ? '' : 's'} ·{' '}
+            {shortIsoDate(history.startDate)} – {shortIsoDate(history.endDate)}
+          </p>
+        </div>
+        <div className="trends-card__controls">
+          {expanded ? (
+            <div className="baseline-toggle" role="group" aria-label="Trends range">
+              {HISTORY_RANGE_OPTIONS.map((option) => (
+                <button
+                  key={option.days}
+                  type="button"
+                  className="baseline-toggle__btn"
+                  data-active={days === option.days ? 'true' : undefined}
+                  aria-pressed={days === option.days}
+                  onClick={() => onDaysChange(option.days)}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <button
+            type="button"
+            className="md-button md-button--text"
+            aria-expanded={expanded}
+            onClick={onToggleExpanded}
+          >
+            {expanded ? 'Hide trends' : 'Show trends'}
+          </button>
+        </div>
+      </div>
+
+      {expanded ? (
+        <div className="trends-card__grid">
+          {cards.map((metric) => (
+            <div key={metric.key} className="trends-card__metric">
+              <div className="trends-card__metric-head">
+                <span className="stat__label">{metric.label}</span>
+                <span className="trends-card__metric-total">
+                  {metric.format(metric.total)}
+                </span>
+              </div>
+              <TrendSparkline values={metric.values} />
+              <div className="trends-card__metric-foot">
+                <span>{shortIsoDate(metric.points[0].date)}</span>
+                <span>Latest: {metric.format(metric.latest)}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </section>
+  );
 }

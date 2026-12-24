@@ -111,6 +111,7 @@ export interface SourceEnvelope<T> {
   data: T | null;
   fetchedAt: string | null;
   sameTimeYesterday?: { id: number; fetchedAt: string; payload: T } | null;
+  sameTimeLastWeek?: { id: number; fetchedAt: string; payload: T } | null;
 }
 
 export interface RefreshResult<T> {
@@ -122,8 +123,26 @@ export interface RefreshResult<T> {
   health: SourceHealth;
   data: T | null;
   sameTimeYesterday?: { id: number; fetchedAt: string; payload: T } | null;
+  sameTimeLastWeek?: { id: number; fetchedAt: string; payload: T } | null;
   error?: string;
   message?: string;
+}
+
+export interface HistoryPoint {
+  date: string;
+  visitors: number | null;
+  pageviews: number | null;
+  clicks: number | null;
+  adRevenue: number | null;
+  aiSpend: number | null;
+  wafEvents: number | null;
+}
+
+export interface HistoryResponse {
+  days: number;
+  startDate: string;
+  endDate: string;
+  series: HistoryPoint[];
 }
 
 /* Per-source payloads, mirroring server/src/sources/*.js. */
@@ -465,6 +484,15 @@ export interface SourcePayloadMap {
   cloudflare: CloudflarePayload;
 }
 
+export async function fetchHistory(days = 90, signal?: AbortSignal): Promise<HistoryResponse> {
+  return json<HistoryResponse>(
+    await fetch(`/api/sources/history?days=${encodeURIComponent(String(days))}`, {
+      signal,
+      headers: { Accept: 'application/json' },
+    }),
+  );
+}
+
 export async function fetchSource<K extends SourceKey>(
   source: K,
   signal?: AbortSignal,
@@ -504,6 +532,7 @@ export async function refreshSource<K extends SourceKey>(
         health: latest.health,
         data: latest.data,
         sameTimeYesterday: latest.sameTimeYesterday ?? null,
+        sameTimeLastWeek: latest.sameTimeLastWeek ?? null,
         error: 'source_fetch_failed',
         message: latest.health.lastError ?? 'refresh failed: HTTP 502',
       };

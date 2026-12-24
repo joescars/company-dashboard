@@ -7,7 +7,10 @@ import test from 'node:test';
 import { closeDb, getDb, runMigrations, saveSnapshot } from '../src/lib/db.js';
 import {
   DEFAULT_POLL_INTERVAL_MS,
+  DEFAULT_SNAPSHOT_RETENTION_DAYS,
+  MIN_SNAPSHOT_RETENTION_DAYS,
   resolvePollIntervalMs,
+  resolveSnapshotRetentionDays,
   startSourcePoller,
 } from '../src/lib/poller.js';
 
@@ -104,4 +107,11 @@ test('startSourcePoller isolates per-source failures so later sources still run'
     closeDb();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('resolveSnapshotRetentionDays defaults to 14, clamps >0 to min 8, and disables on 0', () => {
+  assert.equal(resolveSnapshotRetentionDays({}), DEFAULT_SNAPSHOT_RETENTION_DAYS);
+  assert.equal(resolveSnapshotRetentionDays({ SNAPSHOT_RETENTION_DAYS: '0' }), 0);
+  assert.equal(resolveSnapshotRetentionDays({ SNAPSHOT_RETENTION_DAYS: '3' }), MIN_SNAPSHOT_RETENTION_DAYS);
+  assert.equal(resolveSnapshotRetentionDays({ SNAPSHOT_RETENTION_DAYS: '30' }), 30);
 });

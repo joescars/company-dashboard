@@ -570,6 +570,15 @@ export const ENV_GROUPS = [
           'Generate a random 64-character hex token in your terminal with: openssl rand -hex 32 — then paste the same token into scripts/iphone-widget.js in Scriptable.',
         live: true,
       },
+      {
+        name: 'SNAPSHOT_RETENTION_DAYS',
+        description:
+          'Number of days to retain raw source snapshots in SQLite (default 14). Set to 0 to disable pruning. Values greater than 0 are clamped to a minimum of 8 days so 7-day pace comparisons always have data. The latest snapshot per source is always preserved.',
+        howToGet:
+          'Leave blank to keep 14 days of raw snapshots, set a higher number for longer raw history, or set 0 to keep all snapshots indefinitely.',
+        example: '14',
+        live: true,
+      },
     ],
   },
 ];

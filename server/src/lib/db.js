@@ -343,3 +343,124 @@ export function hasDigestForDay(handle, digestDay) {
 
   return Boolean(row);
 }
+
+/**
+ * Insert or update a single `(date, source)` daily rollup row.
+ */
+export function upsertDailyRollup(handle, date, source, metrics, { updatedAt } = {}) {
+  if (!date) throw new TypeError('upsertDailyRollup: date is required');
+  if (!source) throw new TypeError('upsertDailyRollup: source is required');
+
+  const db_ = handle || getDb();
+  const stamp = updatedAt || new Date().toISOString();
+  const payload = metrics && typeof metrics === 'object' ? metrics : {};
+  const json = JSON.stringify(payload);
+
+  db_
+    .prepare(
+      `INSERT INTO daily_rollups (date, source, metrics, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT (date, source) DO UPDATE SET
+         metrics    = excluded.metrics,
+         updated_at = excluded.updated_at`,
+    )
+    .run(date, source, json, stamp);
+
+  return { date, source, metrics: payload, updatedAt: stamp };
+}
+
+/**
+ * Query daily rollup rows with optional `source`, `startDate`, and `endDate`
+ * filters. Ordered ascending by date, then source.
+ */
+export function listDailyRollups(handle, { source, startDate, endDate } = {}) {
+  const db_ = handle || getDb();
+  const conditions = [];
+  const params = [];
+
+  if (source) {
+    conditions.push('source = ?');
+    params.push(source);
+  }
+  if (startDate) {
+    conditions.push('date >= ?');
+    params.push(startDate);
+  }
+  if (endDate) {
+    conditions.push('date <= ?');
+    params.push(endDate);
+  }
+
+  const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  const rows = db_
+    .prepare(
+      `SELECT date, source, metrics, updated_at
+         FROM daily_rollups
+         ${where}
+        ORDER BY date ASC, source ASC`,
+    )
+    .all(...params);
+
+  return rows.map((row) => {
+    let metrics = {};
+    try {
+      const parsed = JSON.parse(row.metrics);
+      metrics = parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      metrics = {};
+    }
+    return {
+      date: row.date,
+      source: row.source,
+      metrics,
+      updatedAt: row.updated_at,
+    };
+  });
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Delete snapshot rows older than `now - retentionDays` while always
+ * preserving at least the most recent snapshot row per source.
+ *
+ * Passing `retentionDays <= 0` disables pruning and returns `{ deleted: 0 }`.
+ */
+export function pruneOldSnapshots(handle, { retentionDays = 14, now } = {}) {
+  const days = Number(retentionDays);
+  if (!Number.isFinite(days) || days <= 0) {
+    return { deleted: 0, cutoff: null };
+  }
+
+  const nowMs =
+    now instanceof Date
+      ? now.getTime()
+      : typeof now === 'number'
+        ? now
+        : now
+          ? Date.parse(now)
+          : Date.now();
+  const effectiveNowMs = Number.isFinite(nowMs) ? nowMs : Date.now();
+  const cutoff = new Date(effectiveNowMs - days * DAY_MS).toISOString();
+
+  const db_ = handle || getDb();
+  const info = db_
+    .prepare(
+      `DELETE FROM snapshots
+        WHERE fetched_at < ?
+          AND id NOT IN (
+            SELECT id FROM (
+              SELECT id,
+                     ROW_NUMBER() OVER (
+                       PARTITION BY source
+                       ORDER BY fetched_at DESC, id DESC
+                     ) AS rn
+                FROM snapshots
+            )
+            WHERE rn = 1
+          )`,
+    )
+    .run(cutoff);
+
+  return { deleted: info.changes, cutoff };
+}

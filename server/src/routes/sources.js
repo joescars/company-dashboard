@@ -3,10 +3,14 @@ import { Router } from 'express';
 import {
   getSourceState,
   latestSnapshot,
+  listDailyRollups,
   recordSourceResult,
   saveSnapshot,
   snapshotNear,
+  upsertDailyRollup,
 } from '../lib/db.js';
+import { extractDailyRollups } from '../lib/rollups.js';
+import { localIsoDate, shiftIsoDate } from '../lib/time.js';
 import { requireAuth } from '../middleware/auth.js';
 import { adsenseConfigFromApp, fetchAdSense } from '../sources/adsense.js';
 import { azureConfigFromApp, fetchAzure } from '../sources/azure.js';
@@ -105,6 +109,57 @@ function sameTimeYesterdayOf(source, fetchedAt) {
   return prev ? { id: prev.id, fetchedAt: prev.fetchedAt, payload: prev.payload } : null;
 }
 
+/** Look up the snapshot stored ~7d before `fetchedAt` (within ±45 min). */
+function sameTimeLastWeekOf(source, fetchedAt) {
+  if (!fetchedAt) return null;
+  const ms = Date.parse(fetchedAt);
+  if (!Number.isFinite(ms)) return null;
+  const prev = snapshotNear(null, source, new Date(ms - 7 * DAY_MS).toISOString());
+  return prev ? { id: prev.id, fetchedAt: prev.fetchedAt, payload: prev.payload } : null;
+}
+
+function mergeHistorySeries(rows) {
+  const byDate = new Map();
+  for (const row of rows) {
+    const entry = byDate.get(row.date) ?? {
+      date: row.date,
+      visitors: null,
+      pageviews: null,
+      clicks: null,
+      adRevenue: null,
+      aiSpend: null,
+      wafEvents: null,
+    };
+    const m = row.metrics ?? {};
+    switch (row.source) {
+      case 'ga4':
+        if (m.totalUsers != null) entry.visitors = m.totalUsers;
+        if (m.screenPageViews != null) entry.pageviews = m.screenPageViews;
+        break;
+      case 'simpleAnalytics':
+        if (entry.visitors == null && m.visitors != null) entry.visitors = m.visitors;
+        if (entry.pageviews == null && m.pageviews != null) entry.pageviews = m.pageviews;
+        break;
+      case 'searchConsole':
+        if (m.clicks != null) entry.clicks = m.clicks;
+        break;
+      case 'adsense':
+        if (m.estimatedEarnings != null) entry.adRevenue = m.estimatedEarnings;
+        break;
+      case 'openrouter':
+        if (m.usage != null) entry.aiSpend = m.usage;
+        break;
+      case 'cloudflare':
+        if (m.wafEvents != null) entry.wafEvents = m.wafEvents;
+        break;
+      default:
+        break;
+    }
+    byDate.set(row.date, entry);
+  }
+  return [...byDate.values()].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}
+
 /** Source keys currently enabled by `config`. */
 export function listEnabledSources(config) {
   return Object.entries(SOURCES)
@@ -165,6 +220,16 @@ export async function refreshAndStoreSource(
   });
 
   const fetchedAt = saved?.fetchedAt ?? result.fetchedAt ?? null;
+  if (saved) {
+    const rollups = extractDailyRollups(sourceKey, payload, {
+      fetchedAt,
+      timeZone: config?.timeZone ?? 'UTC',
+    });
+    for (const row of rollups) {
+      upsertDailyRollup(null, row.date, sourceKey, row.metrics, { updatedAt: fetchedAt });
+    }
+  }
+
   const body = {
     source: sourceKey,
     ok: result.ok,
@@ -174,6 +239,7 @@ export async function refreshAndStoreSource(
     health: healthOf(sourceKey),
     data: payload,
     sameTimeYesterday: sameTimeYesterdayOf(sourceKey, fetchedAt),
+    sameTimeLastWeek: sameTimeLastWeekOf(sourceKey, fetchedAt),
   };
 
   if (!result.ok) {
@@ -310,6 +376,24 @@ export function sourcesRouter(config, { fetchImpl, env = process.env, now } = {}
     return res.json(result.data);
   });
 
+  // Long-range daily rollup history. Registered before `/:source` so it is
+  // never shadowed by the wildcard param. Never hits upstream APIs.
+  router.get('/history', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const rawDays = req.query.days;
+    const parsedDays =
+      rawDays !== undefined && rawDays !== '' ? Number(rawDays) : 90;
+    const days = Number.isFinite(parsedDays)
+      ? Math.max(7, Math.min(365, Math.round(parsedDays)))
+      : 90;
+    const timeZone = config?.timeZone ?? 'UTC';
+    const endDate = localIsoDate(now ? now() : new Date(), timeZone);
+    const startDate = shiftIsoDate(endDate, -(days - 1));
+    const rows = listDailyRollups(null, { startDate, endDate });
+    const series = mergeHistorySeries(rows);
+    return res.json({ days, startDate, endDate, series });
+  });
+
   router.get('/:source', (req, res) => {
     const entry = SOURCES[req.params.source];
     if (!entry) return notFound(res, req.params.source);
@@ -331,6 +415,7 @@ export function sourcesRouter(config, { fetchImpl, env = process.env, now } = {}
       data: payload,
       fetchedAt,
       sameTimeYesterday: sameTimeYesterdayOf(req.params.source, fetchedAt),
+      sameTimeLastWeek: sameTimeLastWeekOf(req.params.source, fetchedAt),
     });
   });
 

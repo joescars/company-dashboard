@@ -10,6 +10,7 @@ process.env.NODE_ENV = 'test';
 
 const { createApp } = await import('../src/app.js');
 const { runMigrations, saveSnapshot } = await import('../src/lib/db.js');
+const { buildWidgetSummary } = await import('../src/lib/widget-summary.js');
 
 runMigrations();
 
@@ -231,4 +232,109 @@ test('GET /api/widget/summary returns headline stats, pace, and Net MTD from cac
   assert.equal(body.month.net.value, '+$235.00');
   assert.equal(body.month.net.breakdown, 'Ad rev $250.00 − OpenRouter $15.00');
   assert.equal(body.month.net.negative, false);
+});
+
+test('buildWidgetSummary computes EOM projections only on day 3+ and supports 7d baseline', () => {
+  const baseSnapshots = {
+    ga4: {
+      data: {
+        sections: {
+          daily: {
+            ok: true,
+            today: { totalUsers: 1200, screenPageViews: 3000 },
+            yesterday: { totalUsers: 1000, screenPageViews: 2500 },
+          },
+        },
+      },
+      sameTimeYesterday: {
+        fetchedAt: '2026-12-09T15:00:00.000Z',
+        payload: {
+          sections: {
+            daily: { ok: true, today: { totalUsers: 1000, screenPageViews: 2500 } },
+          },
+        },
+      },
+      sameTimeLastWeek: {
+        fetchedAt: '2026-12-03T15:00:00.000Z',
+        payload: {
+          sections: {
+            daily: { ok: true, today: { totalUsers: 800, screenPageViews: 2000 } },
+          },
+        },
+      },
+    },
+    adsense: {
+      data: {
+        sections: {
+          mtd: { ok: true, currency: 'USD', estimatedEarnings: 100 },
+        },
+      },
+    },
+    openrouter: {
+      data: {
+        sections: {
+          key: { ok: true, usage: 10, usageMonthly: 10 },
+        },
+      },
+    },
+  };
+
+  // Days 1 and 2 must return projected: null.
+  const day1 = buildWidgetSummary(TEST_CONFIG, baseSnapshots, {
+    now: new Date('2026-12-01T15:00:00.000Z'),
+  });
+  assert.equal(day1.month.projected, null);
+
+  const day2 = buildWidgetSummary(TEST_CONFIG, baseSnapshots, {
+    now: new Date('2026-12-02T15:00:00.000Z'),
+  });
+  assert.equal(day2.month.projected, null);
+
+  // Day 10 of 31 -> multiplier = 31 / 10 = 3.1.
+  const day10 = buildWidgetSummary(TEST_CONFIG, baseSnapshots, {
+    now: new Date('2026-12-10T15:00:00.000Z'),
+    baseline: '7d',
+  });
+  assert.equal(day10.baseline, '7d');
+  assert.deepEqual(day10.month.projected, {
+    adRevenue: 310,
+    openrouter: 31,
+    net: 279,
+  });
+
+  // 7d baseline compares 1200 vs 800 (+50%) rather than 1000 (+20%).
+  const visitors7d = day10.items.find((item) => item.key === 'visitors');
+  assert.equal(visitors7d.pace.deltaText, '▲ 50%');
+});
+
+test('GET /api/widget/summary honors ?baseline=7d query parameter', async () => {
+  process.env.WIDGET_API_TOKEN = 'super-secret-widget-token';
+
+  const nowIso = '2026-12-24T15:00:00.000Z';
+  const lastWeekIso = '2026-12-17T15:00:00.000Z';
+
+  saveSnapshot(
+    null,
+    'ga4',
+    {
+      sections: {
+        daily: {
+          ok: true,
+          today: { totalUsers: 500, screenPageViews: 1250 },
+          yesterday: { totalUsers: 600, screenPageViews: 1500 },
+        },
+      },
+    },
+    { fetchedAt: lastWeekIso },
+  );
+
+  const res = await fetch(`${base}/api/widget/summary?baseline=7d`, {
+    headers: { authorization: 'Bearer super-secret-widget-token' },
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.baseline, '7d');
+  const visitors = body.items.find((item) => item.key === 'visitors');
+  // Latest snapshot from earlier test has 1000 users vs 500 users 7d ago => +100%.
+  assert.equal(visitors.pace.deltaText, '▲ 100%');
 });

@@ -9,11 +9,14 @@ import {
   getDb,
   getSourceState,
   latestSnapshot,
+  listDailyRollups,
+  pruneOldSnapshots,
   recordSourceResult,
   resolveDbPath,
   runMigrations,
   saveSnapshot,
   snapshotNear,
+  upsertDailyRollup,
 } from '../src/lib/db.js';
 
 /** Fresh temp data dir per test so nothing leaks between cases. */
@@ -82,6 +85,7 @@ test('migrations apply once and are idempotent', () => {
       .all()
       .map((r) => r.name);
     assert.ok(tables.includes('snapshots'), 'snapshots table exists');
+    assert.ok(tables.includes('daily_rollups'), 'daily_rollups table exists');
     assert.ok(tables.includes('source_state'), 'source_state table exists');
     assert.ok(tables.includes('schema_migrations'), 'schema_migrations table exists');
     assert.ok(tables.includes('sessions'), 'sessions table exists');
@@ -256,6 +260,96 @@ test('snapshotNear returns the closest snapshot within the window and null outsi
     assert.equal(miss, null, 'returns null when nothing falls in the window');
 
     assert.equal(snapshotNear(db, 'adsense', 'not-a-date'), null, 'invalid target returns null');
+  } finally {
+    closeDb();
+  }
+});
+
+test('upsertDailyRollup and listDailyRollups round-trip, overwrite, and filter', () => {
+  const { db } = freshDb();
+  try {
+    upsertDailyRollup(
+      db,
+      '2026-06-10',
+      'ga4',
+      { totalUsers: 100, sessions: 120, screenPageViews: 300 },
+      { updatedAt: '2026-06-10T12:00:00.000Z' },
+    );
+    upsertDailyRollup(
+      db,
+      '2026-06-10',
+      'ga4',
+      { totalUsers: 150, sessions: 180, screenPageViews: 410 },
+      { updatedAt: '2026-06-10T23:00:00.000Z' },
+    );
+    upsertDailyRollup(
+      db,
+      '2026-06-11',
+      'ga4',
+      { totalUsers: 200, sessions: 250, screenPageViews: 500 },
+      { updatedAt: '2026-06-11T12:00:00.000Z' },
+    );
+    upsertDailyRollup(
+      db,
+      '2026-06-10',
+      'adsense',
+      { estimatedEarnings: 12.5, pageViews: 300, impressions: 600, clicks: 4, rpm: 41.67 },
+      { updatedAt: '2026-06-10T23:00:00.000Z' },
+    );
+
+    const all = listDailyRollups(db);
+    assert.equal(all.length, 3);
+    assert.deepEqual(
+      all.find((r) => r.date === '2026-06-10' && r.source === 'ga4').metrics,
+      { totalUsers: 150, sessions: 180, screenPageViews: 410 },
+    );
+
+    const ga4Only = listDailyRollups(db, { source: 'ga4', startDate: '2026-06-11' });
+    assert.equal(ga4Only.length, 1);
+    assert.equal(ga4Only[0].date, '2026-06-11');
+    assert.equal(ga4Only[0].metrics.totalUsers, 200);
+
+    const bounded = listDailyRollups(db, { startDate: '2026-06-10', endDate: '2026-06-10' });
+    assert.equal(bounded.length, 2);
+    assert.deepEqual(bounded.map((r) => r.source), ['adsense', 'ga4']);
+  } finally {
+    closeDb();
+  }
+});
+
+test('pruneOldSnapshots deletes old rows while preserving the latest snapshot per source', () => {
+  const { db } = freshDb();
+  try {
+    // Source A: two old snapshots and one recent snapshot.
+    saveSnapshot(db, 'ga4', { n: 1 }, { fetchedAt: '2026-06-01T00:00:00.000Z' });
+    saveSnapshot(db, 'ga4', { n: 2 }, { fetchedAt: '2026-06-05T00:00:00.000Z' });
+    saveSnapshot(db, 'ga4', { n: 3 }, { fetchedAt: '2026-06-20T00:00:00.000Z' });
+
+    // Source B: only very old snapshots — the newest one MUST be preserved.
+    saveSnapshot(db, 'azure', { n: 'old-1' }, { fetchedAt: '2026-01-01T00:00:00.000Z' });
+    saveSnapshot(db, 'azure', { n: 'old-2' }, { fetchedAt: '2026-01-10T00:00:00.000Z' });
+
+    // Pruning disabled when retentionDays <= 0.
+    const disabled = pruneOldSnapshots(db, { retentionDays: 0, now: '2026-06-25T00:00:00.000Z' });
+    assert.equal(disabled.deleted, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM snapshots').get().c, 5);
+
+    const result = pruneOldSnapshots(db, { retentionDays: 14, now: '2026-06-25T00:00:00.000Z' });
+    assert.equal(result.deleted, 3, 'deletes 2 old ga4 rows + 1 older azure row');
+
+    const ga4Rows = db
+      .prepare('SELECT fetched_at FROM snapshots WHERE source = ? ORDER BY fetched_at ASC')
+      .all('ga4');
+    assert.deepEqual(ga4Rows.map((r) => r.fetched_at), ['2026-06-20T00:00:00.000Z']);
+
+    const azureRows = db
+      .prepare('SELECT fetched_at FROM snapshots WHERE source = ? ORDER BY fetched_at ASC')
+      .all('azure');
+    assert.deepEqual(
+      azureRows.map((r) => r.fetched_at),
+      ['2026-01-10T00:00:00.000Z'],
+      'preserves latest snapshot even when older than retention cutoff',
+    );
   } finally {
     closeDb();
   }

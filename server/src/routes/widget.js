@@ -25,8 +25,9 @@ export function widgetRouter(config, { env = process.env, now } = {}) {
 
   router.use(requireWidgetToken(env));
 
-  router.get('/summary', (_req, res) => {
+  router.get('/summary', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
+    const baseline = req.query.baseline === '7d' ? '7d' : 'yesterday';
 
     const snapshotsBySource = {};
     for (const key of SUMMARY_SOURCES) {
@@ -36,12 +37,14 @@ export function widgetRouter(config, { env = process.env, now } = {}) {
       snapshotsBySource[key] = {
         data: snapshot?.payload ?? null,
         fetchedAt,
-        sameTimeYesterday: sameTimeYesterdayOf(key, fetchedAt),
+        sameTimeYesterday: snapshotNearOffset(key, fetchedAt, DAY_MS),
+        sameTimeLastWeek: snapshotNearOffset(key, fetchedAt, 7 * DAY_MS),
       };
     }
 
     const summary = buildWidgetSummary(config, snapshotsBySource, {
       now: now ? now() : new Date(),
+      baseline,
     });
 
     return res.json(summary);
@@ -82,10 +85,10 @@ function tokensMatch(expected, provided) {
   return crypto.timingSafeEqual(left, right);
 }
 
-function sameTimeYesterdayOf(source, fetchedAt) {
+function snapshotNearOffset(source, fetchedAt, offsetMs) {
   if (!fetchedAt) return null;
   const ms = Date.parse(fetchedAt);
   if (!Number.isFinite(ms)) return null;
-  const prev = snapshotNear(null, source, new Date(ms - DAY_MS).toISOString());
+  const prev = snapshotNear(null, source, new Date(ms - offsetMs).toISOString());
   return prev ? { id: prev.id, fetchedAt: prev.fetchedAt, payload: prev.payload } : null;
 }
