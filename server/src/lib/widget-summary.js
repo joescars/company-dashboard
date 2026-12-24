@@ -153,23 +153,29 @@ function buildMonthMtd(snapshots, { now, timeZone }) {
   const spendCurrency = azureCost?.currency ?? adCurrency ?? 'USD';
 
   let net;
-  if (adRevenueNum !== null && aiSpendNum !== null) {
-    const netValue = adRevenueNum - aiSpendNum;
+  if (adRevenueNum !== null) {
+    const billableAiNum = orTotal ?? 0;
+    const netValue = adRevenueNum - billableAiNum;
     const currency = adCurrency ?? spendCurrency;
     const formattedNet = `${netValue >= 0 ? '+' : ''}${money(netValue, currency)}`;
     const revStr = money(adRevenueNum, currency);
-    const aiStr = money(aiSpendNum, currency);
-    net = {
-      value: formattedNet,
-      breakdown: `Ad rev ${revStr} − AI ${aiStr}`,
-      negative: netValue < 0,
-    };
-    aiSpendMtd = {
-      label: 'Net MTD (rev − AI)',
-      value: formattedNet,
-      tone: netValue >= 0 ? 'good' : 'bad',
-    };
-  } else if (aiSpendNum !== null) {
+    if (orTotal !== null) {
+      const orStr = money(orTotal, currency);
+      net = {
+        value: formattedNet,
+        breakdown: `Ad rev ${revStr} − OpenRouter ${orStr}`,
+        negative: netValue < 0,
+      };
+    } else {
+      net = {
+        value: formattedNet,
+        breakdown: `Ad rev ${revStr}`,
+        negative: netValue < 0,
+      };
+    }
+  }
+
+  if (aiSpendNum !== null) {
     aiSpendMtd = {
       label: mtdLabel,
       value: money(aiSpendNum, spendCurrency),

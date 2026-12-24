@@ -225,9 +225,10 @@ test('GET /api/widget/summary returns headline stats, pace, and Net MTD from cac
   const aiSpend = body.items.find((item) => item.key === 'aiSpend');
   assert.equal(aiSpend.value, '$50.00');
   assert.equal(aiSpend.hint, 'Azure + OpenRouter');
-  assert.equal(aiSpend.mtd.value, '+$200.00');
-  assert.equal(aiSpend.mtd.tone, 'good');
+  assert.equal(aiSpend.mtd.value, '$50.00');
 
-  assert.equal(body.month.net.value, '+$200.00');
+  // Azure ($35) is excluded from Net MTD; only OpenRouter ($15) is subtracted from AdSense ($250).
+  assert.equal(body.month.net.value, '+$235.00');
+  assert.equal(body.month.net.breakdown, 'Ad rev $250.00 − OpenRouter $15.00');
   assert.equal(body.month.net.negative, false);
 });

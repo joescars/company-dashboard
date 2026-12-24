@@ -550,25 +550,31 @@ function buildMonthMtd(states: Record<string, SourceState>): MonthMtdData {
   const spendCurrency = azureCost?.currency ?? adCurrency ?? 'USD';
 
   let net: MonthMtdData['net'];
-  if (adRevenueNum !== null && aiSpendNum !== null) {
-    const netValue = adRevenueNum - aiSpendNum;
+  if (adRevenueNum !== null) {
+    const billableAiNum = orTotal ?? 0;
+    const netValue = adRevenueNum - billableAiNum;
     const currency = adCurrency ?? spendCurrency;
     const formattedNet = `${netValue >= 0 ? '+' : ''}${money(netValue, currency)}`;
     const revStr = money(adRevenueNum, currency);
-    const aiStr = money(aiSpendNum, currency);
-    net = {
-      value: formattedNet,
-      breakdown: `Ad rev ${revStr} − AI ${aiStr}`,
-      negative: netValue < 0,
-      tooltip: `${monthFullLabel} MTD: Ad revenue (${revStr}) minus AI spend (${aiStr})`,
-    };
-    aiSpendMtd = {
-      label: 'Net MTD (rev − AI)',
-      value: formattedNet,
-      tone: netValue >= 0 ? 'good' : 'bad',
-      tooltip: net.tooltip,
-    };
-  } else if (aiSpendNum !== null) {
+    if (orTotal !== null) {
+      const orStr = money(orTotal, currency);
+      net = {
+        value: formattedNet,
+        breakdown: `Ad rev ${revStr} − OpenRouter ${orStr}`,
+        negative: netValue < 0,
+        tooltip: `${monthFullLabel} MTD: Ad revenue (${revStr}) minus OpenRouter spend (${orStr}); Azure excluded`,
+      };
+    } else {
+      net = {
+        value: formattedNet,
+        breakdown: `Ad rev ${revStr}`,
+        negative: netValue < 0,
+        tooltip: `${monthFullLabel} MTD: Ad revenue (${revStr}); Azure excluded`,
+      };
+    }
+  }
+
+  if (aiSpendNum !== null) {
     const parts = [
       azureTotal !== null ? `Azure MTD ${money(azureTotal, spendCurrency)}` : null,
       orTotal !== null ? `OpenRouter MTD ${money(orTotal, 'USD')}` : null,
