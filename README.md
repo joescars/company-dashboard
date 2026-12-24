@@ -8,11 +8,12 @@ Built to be **configured, not forked** — company name, branding, accent color,
 
 ## Why use it
 
-- **Today vs. Yesterday at a glance** — Headline progress rings compare today's visitors, page views, search clicks, and ad revenue against yesterday, plus a month-to-date net summary (`Ad revenue − AI spend`).
-- **Modular by default** — Every integration is optional. Configure only what you use; unconfigured sources stay hidden, and one failing upstream API never blanks the page.
-- **Fast, honest numbers** — Backed by a local SQLite snapshot cache with 10-minute auto-refresh, on-demand refresh, period toggles (`Today` / `Yesterday` / `28d`–`30d`), and `TIMEZONE`-aware daily windows.
-- **Private & self-hosted** — Runs behind Google OAuth (`ADMIN_EMAILS` allowlist). Billing figures and Search Console query rows never leave your host.
-- **Light & dark Material 3 themes** — Adapts to your brand's `COMPANY_THEME_ACCENT` color.
+- **Today vs. Yesterday & 7-day pace at a glance** — Headline progress rings compare today's visitors, page views, search clicks, and ad revenue against either yesterday or the same weekday 7 days ago (`vs. Yesterday` / `vs. 7d ago`), plus a month-to-date net summary (`Ad revenue − OpenRouter`) with **projected EOM** run-rate estimates (day 3+).
+- **AdSense health, ad formats & traffic quality** — Surfaces Page/Impression CTR, Active View viewability, and Ad Coverage with automatic anomaly flags, a toggleable 7-day **Platform × Ad Format** breakdown, and a cross-source **Traffic quality** strip correlating Cloudflare WAF events, GA4 engagement, and AdSense coverage/viewability.
+- **Long-range trends & chart annotations** — Automatically records daily closing rollups (`daily_rollups`) and prunes raw snapshots older than `SNAPSHOT_RETENTION_DAYS` (default `14`), powering a collapsible **Long-range trends** card (`30d` / `90d` / `1y`) alongside dated **Notes / Annotations** rendered as vertical dashed markers on daily sparklines.
+- **Search Console keyword explorer** — Dedicated `/keywords` view for slicing queries by date range, period-over-period comparison, device, country, and search type.
+- **Modular by default** — Every integration is optional. Configure only what you use; unconfigured sources stay hidden, and one failing upstream API degrades only its section without blanking the page.
+- **Private & self-hosted** — Runs behind Google OAuth (`ADMIN_EMAILS` allowlist) with `TIMEZONE`-aware daily windows and light & dark Material 3 themes adapted to `COMPANY_THEME_ACCENT`.
 
 ![Company Dashboard overview (dark theme)](docs/screenshots/dashboard-dark.png)
 
@@ -27,6 +28,12 @@ Built to be **configured, not forked** — company name, branding, accent color,
 | **AI spend** | Azure (Foundry / Cost Management) | `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_IDS` |
 | **AI spend** | OpenRouter | `OPENROUTER_API_KEY` (`OPENROUTER_MANAGEMENT_KEY` optional) |
 | **Edge & infra** | Cloudflare (Traffic, Web Analytics, WAF, Workers & Pages) | `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ZONE_ID` and/or `CLOUDFLARE_ACCOUNT_ID` |
+
+## Keyword Performance Explorer (`/keywords`)
+
+When Google Search Console is enabled, the **Keywords** tab lets you inspect query-level clicks, impressions, CTR, and average position with period-over-period deltas, device/country/search-type filters, and per-query drill-downs.
+
+![Search Console Keyword Performance Explorer](docs/screenshots/keywords.png)
 
 ## Quick start (Docker)
 
@@ -63,15 +70,16 @@ volumes:
   dashboard-data:
 ```
 
-## Configuration & built-in setup guides
+## Configuration, diagnostics & built-in setup guides (`/admin`)
 
 All settings live in environment variables (documented in [`.env.example`](.env.example) and the step-by-step **[Credentials Guide](docs/CREDENTIALS.md)**):
 
 - **Minimum to boot & sign in:** `COMPANY_NAME`, `SESSION_SECRET` (`openssl rand -hex 32`), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_CALLBACK_URL`, and `ADMIN_EMAILS`.
-- **Optional branding & timezone:** `COMPANY_SITE_URL`, `COMPANY_LOGO_URL`, `COMPANY_THEME_ACCENT`, and `TIMEZONE` (e.g. `America/New_York`).
-- **Write-only Environment page (`/admin`):** Inspect which variables are configured and follow inline setup guides — with direct console links and format examples — without ever exposing existing secret values.
+- **Optional branding, timezone & retention:** `COMPANY_SITE_URL`, `COMPANY_LOGO_URL`, `COMPANY_THEME_ACCENT`, `TIMEZONE` (e.g. `America/New_York`), and `SNAPSHOT_RETENTION_DAYS` (default `14`, `0` disables pruning).
+- **System Diagnostics:** Inspect live background poller status, SQLite database size, per-source snapshot counts, and run non-destructive **Test** connection checks with latency reporting.
+- **Write-only Environment page:** See which variables are configured and follow inline setup guides — with direct console links and format examples — without ever exposing existing secret values.
 
-![Built-in Environment configuration page with inline setup guides](docs/screenshots/environment.png)
+![Built-in Environment configuration and System Diagnostics page](docs/screenshots/environment.png)
 
 ## Proactive alerts & daily digest
 
@@ -83,7 +91,7 @@ Set `ALERT_WEBHOOK_URL` to receive proactive notifications over Discord, Slack, 
 
 ## iPhone widget (Scriptable)
 
-You can display the dashboard's top headline stats (Visitors, Page views, Search clicks, Ad revenue, AI spend, pace vs. yesterday, and Net MTD) on your iPhone Home Screen using the free **Scriptable** app — without disabling Google OAuth on the dashboard.
+Display the dashboard's top headline stats (Visitors, Page views, Search clicks, Ad revenue, pace vs. yesterday or 7d ago, Net MTD, and projected EOM) on your iPhone Home Screen using the free **Scriptable** app — without disabling Google OAuth on the dashboard.
 
 1. **Generate a read-only widget token** and add it to `.env` (or set `WIDGET_API_TOKEN` in `/admin`):
    ```sh
@@ -92,7 +100,7 @@ You can display the dashboard's top headline stats (Visitors, Page views, Search
    ```env
    WIDGET_API_TOKEN=<generated-token>
    ```
-   `GET /api/widget/summary` is disabled (`503`) unless `WIDGET_API_TOKEN` is set, only reads from the local SQLite cache, and cannot access `/api/sources` or `/api/admin`.
+   `GET /api/widget/summary` (optional `?baseline=7d`) is disabled (`503`) unless `WIDGET_API_TOKEN` is set, only reads from the local SQLite cache, and cannot access `/api/sources` or `/api/admin`.
 2. **Install [Scriptable](https://scriptable.app)** on your iPhone, create a new script, and paste [`scripts/iphone-widget.js`](scripts/iphone-widget.js).
 3. **Configure the script** by setting `DASHBOARD_URL` and `WIDGET_TOKEN` at the top of the file (or pass `https://your-dashboard|your-token` via the iOS Widget Parameter).
 4. **Add a Scriptable widget** (Small, Medium, or Large) to your Home Screen, long-press → **Edit Widget**, and select the script.
