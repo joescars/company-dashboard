@@ -1769,3 +1769,120 @@
   border-radius: var(--radius-full);
   background: var(--md-primary);
 }
+
+/* --------------------- AdSense health & formats ---------------------- */
+
+.health-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+.health-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.72rem;
+  font-weight: 500;
+  padding: 0.1875rem 0.5rem;
+  border-radius: var(--radius-full);
+  background: var(--md-error-container);
+  color: var(--md-error);
+  cursor: help;
+}
+
+.adsense-formats {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-top: 0.25rem;
+  border-top: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
+}
+
+.adsense-formats__toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.3125rem 0;
+  border: none;
+  background: transparent;
+  color: var(--md-on-surface-variant);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.adsense-formats__toggle:hover {
+  color: var(--md-on-surface);
+}
+
+.adsense-formats__toggle:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+
+.adsense-formats__count {
+  font-variant-numeric: tabular-nums;
+  padding: 0.0625rem 0.4rem;
+  border-radius: var(--radius-full);
+  background: var(--md-surface-container-high);
+  color: var(--md-on-surface-variant);
+}
+
+/* -------------------------- traffic quality -------------------------- */
+
+.traffic-quality {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: 0.625rem 1.125rem;
+  border: 1px solid var(--md-outline-variant);
+  border-radius: var(--radius-md);
+  background: var(--md-surface-container);
+}
+
+.traffic-quality__title {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--md-on-surface-variant);
+  white-space: nowrap;
+}
+
+.traffic-quality__items {
+  display: flex;
+  align-items: baseline;
+  gap: 1.5rem;
+  flex-wrap: wrap;
+}
+
+.traffic-quality__item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.4rem;
+}
+
+.traffic-quality__label {
+  font-size: 0.75rem;
+  color: var(--md-on-surface-variant);
+}
+
+.traffic-quality__value {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--md-on-surface);
+  font-variant-numeric: tabular-nums;
+}
+
+.traffic-quality__hint {
+  font-size: 0.6875rem;
+  color: var(--md-outline);
+}

@@ -255,6 +255,10 @@ export function Dashboard({
 
   const monthMtd = useMemo(() => buildMonthMtd(states), [states]);
   const summary = useMemo(() => buildSummary(states, monthMtd), [states, monthMtd]);
+  const trafficQuality = useMemo(
+    () => buildTrafficQuality(config, states),
+    [config, states],
+  );
 
   return (
     <div className="dashboard">
@@ -342,6 +346,21 @@ export function Dashboard({
                 Net MTD: {monthMtd.net.value} ({monthMtd.net.breakdown})
               </span>
             ) : null}
+          </div>
+        </section>
+      ) : null}
+
+      {trafficQuality ? (
+        <section className="traffic-quality" aria-label="Traffic quality correlation">
+          <span className="traffic-quality__title">Traffic quality</span>
+          <div className="traffic-quality__items">
+            {trafficQuality.map((item) => (
+              <div className="traffic-quality__item" key={item.label} title={item.hint}>
+                <span className="traffic-quality__label">{item.label}</span>
+                <span className="traffic-quality__value">{item.value}</span>
+                {item.hint ? <span className="traffic-quality__hint">{item.hint}</span> : null}
+              </div>
+            ))}
           </div>
         </section>
       ) : null}
@@ -914,6 +933,106 @@ function buildSummary(states: Record<string, SourceState>, monthMtd: MonthMtdDat
       mtd: monthMtd.aiSpend,
     });
   }
+
+  return items;
+}
+
+function buildTrafficQuality(
+  config: PublicConfig,
+  states: Record<string, SourceState>,
+): { label: string; value: string; hint?: string }[] | null {
+  const adsEnabled = Boolean(config.sources?.adsense?.enabled);
+  const cfEnabled = Boolean(config.sources?.cloudflare?.enabled);
+  const ga4Enabled = Boolean(config.sources?.ga4?.enabled);
+  if (!adsEnabled || (!cfEnabled && !ga4Enabled)) return null;
+
+  const ads = states.adsense?.envelope?.data as AdSensePayload | null | undefined;
+  const cf = states.cloudflare?.envelope?.data as CloudflarePayload | null | undefined;
+  const ga4 = states.ga4?.envelope?.data as Ga4Payload | null | undefined;
+  if (!ads && !cf && !ga4) return null;
+
+  const items: { label: string; value: string; hint?: string }[] = [];
+
+  if (cfEnabled) {
+    const waf = cf?.sections?.waf;
+    if (waf?.ok) {
+      const topAction = waf.byAction?.[0];
+      items.push({
+        label: `WAF mitigated (${waf.windowHours}h)`,
+        value: count(waf.totalEvents),
+        hint: topAction ? `Top: ${topAction.action}` : 'Cloudflare WAF',
+      });
+    } else {
+      items.push({
+        label: 'WAF mitigated (24h)',
+        value: '—',
+        hint: waf ? 'Unavailable' : 'Cloudflare',
+      });
+    }
+  }
+
+  if (ga4Enabled) {
+    const ga4Daily = ga4?.sections?.daily?.ok ? ga4.sections.daily : null;
+    const ga4Totals = ga4?.sections?.totals?.ok ? ga4.sections.totals : null;
+    const engagement =
+      ga4Daily?.yesterday?.engagementRate ??
+      ga4Totals?.engagementRate ??
+      ga4Daily?.today?.engagementRate ??
+      null;
+    const engagementHint =
+      ga4Daily?.yesterday?.engagementRate !== null && ga4Daily?.yesterday?.engagementRate !== undefined
+        ? 'Yesterday'
+        : ga4Totals?.engagementRate !== null && ga4Totals?.engagementRate !== undefined
+          ? '28d'
+          : ga4Daily?.today?.engagementRate !== null && ga4Daily?.today?.engagementRate !== undefined
+            ? 'Today'
+            : 'GA4';
+    items.push({
+      label: 'Engagement rate',
+      value: percentFromRatio(engagement),
+      hint: engagementHint,
+    });
+  }
+
+  const adsDaily = ads?.sections?.daily?.ok ? ads.sections.daily : null;
+  const adsSummary = ads?.sections?.summary?.ok ? ads.sections.summary : null;
+  const coverage =
+    adsDaily?.yesterday?.coverage ??
+    adsSummary?.coverage ??
+    adsDaily?.today?.coverage ??
+    null;
+  const coverageHint =
+    adsDaily?.yesterday?.coverage !== null && adsDaily?.yesterday?.coverage !== undefined
+      ? 'Yesterday'
+      : adsSummary?.coverage !== null && adsSummary?.coverage !== undefined
+        ? '30d'
+        : adsDaily?.today?.coverage !== null && adsDaily?.today?.coverage !== undefined
+          ? 'Today'
+          : 'AdSense';
+  const viewability =
+    adsDaily?.yesterday?.viewability ??
+    adsSummary?.viewability ??
+    adsDaily?.today?.viewability ??
+    null;
+  const viewabilityHint =
+    adsDaily?.yesterday?.viewability !== null && adsDaily?.yesterday?.viewability !== undefined
+      ? 'Yesterday'
+      : adsSummary?.viewability !== null && adsSummary?.viewability !== undefined
+        ? '30d'
+        : adsDaily?.today?.viewability !== null && adsDaily?.today?.viewability !== undefined
+          ? 'Today'
+          : 'AdSense';
+
+  items.push({
+    label: 'Ad coverage',
+    value: percentFromRatio(coverage),
+    hint: coverageHint,
+  });
+  items.push({
+    label: 'Ad viewability',
+    value: percentFromRatio(viewability),
+    hint: viewabilityHint,
+  });
 
   return items;
 }

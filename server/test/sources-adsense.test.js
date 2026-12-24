@@ -7,10 +7,12 @@ import {
   SOURCE_KEY,
   SCOPE,
   adsenseConfigFromApp,
+  computeHealthSignals,
   fetchAdSense,
   normalizeAccountId,
   paymentDateFor,
   periodFor,
+  shapeFormatReport,
   shapeReport,
 } from '../src/sources/adsense.js';
 
@@ -109,6 +111,10 @@ function reportBody({ headersOrder = 'canonical' } = {}) {
     { name: 'IMPRESSIONS', type: 'METRIC_TALLY' },
     { name: 'CLICKS', type: 'METRIC_TALLY' },
     { name: 'PAGE_VIEWS_RPM', type: 'METRIC_CURRENCY', currencyCode: 'USD' },
+    { name: 'PAGE_VIEWS_CTR', type: 'METRIC_RATIO' },
+    { name: 'IMPRESSIONS_CTR', type: 'METRIC_RATIO' },
+    { name: 'ACTIVE_VIEW_VIEWABILITY', type: 'METRIC_RATIO' },
+    { name: 'AD_REQUESTS_COVERAGE', type: 'METRIC_RATIO' },
   ];
 
   const values = {
@@ -118,11 +124,37 @@ function reportBody({ headersOrder = 'canonical' } = {}) {
     IMPRESSIONS: null,
     CLICKS: null,
     PAGE_VIEWS_RPM: null,
+    PAGE_VIEWS_CTR: null,
+    IMPRESSIONS_CTR: null,
+    ACTIVE_VIEW_VIEWABILITY: null,
+    AD_REQUESTS_COVERAGE: null,
   };
 
   const dayRows = [
-    { DATE: '2026-11-02', ESTIMATED_EARNINGS: '2.50', PAGE_VIEWS: '1500', IMPRESSIONS: '4000', CLICKS: '75', PAGE_VIEWS_RPM: '1.67' },
-    { DATE: '2026-11-01', ESTIMATED_EARNINGS: '1.00', PAGE_VIEWS: '1000', IMPRESSIONS: '3000', CLICKS: '50', PAGE_VIEWS_RPM: '1.00' },
+    {
+      DATE: '2026-11-02',
+      ESTIMATED_EARNINGS: '2.50',
+      PAGE_VIEWS: '1500',
+      IMPRESSIONS: '4000',
+      CLICKS: '75',
+      PAGE_VIEWS_RPM: '1.67',
+      PAGE_VIEWS_CTR: '0.05',
+      IMPRESSIONS_CTR: '0.01875',
+      ACTIVE_VIEW_VIEWABILITY: '0.64',
+      AD_REQUESTS_COVERAGE: '0.90',
+    },
+    {
+      DATE: '2026-11-01',
+      ESTIMATED_EARNINGS: '1.00',
+      PAGE_VIEWS: '1000',
+      IMPRESSIONS: '3000',
+      CLICKS: '50',
+      PAGE_VIEWS_RPM: '1.00',
+      PAGE_VIEWS_CTR: '0.05',
+      IMPRESSIONS_CTR: '0.016667',
+      ACTIVE_VIEW_VIEWABILITY: '0.50',
+      AD_REQUESTS_COVERAGE: '0.80',
+    },
   ];
 
   const headers = headersOrder === 'canonical' ? canonical : [...canonical].reverse();
@@ -133,6 +165,52 @@ function reportBody({ headersOrder = 'canonical' } = {}) {
   return { headers, rows };
 }
 
+/** A `PLATFORM_TYPE_NAME` × `AD_FORMAT_NAME` report fixture. */
+function formatReportBody() {
+  return {
+    headers: [
+      { name: 'PLATFORM_TYPE_NAME', type: 'DIMENSION' },
+      { name: 'AD_FORMAT_NAME', type: 'DIMENSION' },
+      { name: 'ESTIMATED_EARNINGS', type: 'METRIC_CURRENCY', currencyCode: 'USD' },
+      { name: 'IMPRESSIONS', type: 'METRIC_TALLY' },
+      { name: 'CLICKS', type: 'METRIC_TALLY' },
+      { name: 'IMPRESSIONS_CTR', type: 'METRIC_RATIO' },
+      { name: 'IMPRESSIONS_RPM', type: 'METRIC_CURRENCY', currencyCode: 'USD' },
+      { name: 'ACTIVE_VIEW_VIEWABILITY', type: 'METRIC_RATIO' },
+    ],
+    rows: [
+      {
+        cells: [
+          { value: 'Mobile' },
+          { value: 'In-page' },
+          { value: '2.00' },
+          { value: '2500' },
+          { value: '40' },
+          { value: '0.016' },
+          { value: '0.80' },
+          { value: '0.55' },
+        ],
+      },
+      {
+        cells: [
+          { value: 'Desktop' },
+          { value: 'Anchor' },
+          { value: '6.00' },
+          { value: '5000' },
+          { value: '120' },
+          { value: '0.024' },
+          { value: '1.20' },
+          { value: '0.72' },
+        ],
+      },
+    ],
+  };
+}
+
+function isFormatsRequest(url) {
+  return url.includes('AD_FORMAT_NAME') || url.includes('PLATFORM_TYPE_NAME');
+}
+
 test('SOURCE_KEY and SCOPE are the AdSense readonly pair', () => {
   assert.equal(SOURCE_KEY, 'adsense');
   assert.equal(SCOPE, 'https://www.googleapis.com/auth/adsense.readonly');
@@ -141,7 +219,14 @@ test('SOURCE_KEY and SCOPE are the AdSense readonly pair', () => {
 test('happy path: report maps by header name, micros converted, daily sorted', async () => {
   const stub = stubFetch([
     TOKEN_ENTRY,
-    { match: (url) => url.includes('/reports:generate'), response: () => jsonResponse(reportBody()) },
+    {
+      match: (url) => url.includes('/reports:generate') && isFormatsRequest(url),
+      response: () => jsonResponse(formatReportBody()),
+    },
+    {
+      match: (url) => url.includes('/reports:generate'),
+      response: () => jsonResponse(reportBody()),
+    },
   ]);
 
   try {
@@ -159,8 +244,12 @@ test('happy path: report maps by header name, micros converted, daily sorted', a
     assert.equal(result.sections.summary.pageViews, 2500);
     assert.equal(result.sections.summary.impressions, 7000);
     assert.equal(result.sections.summary.clicks, 125);
+    assert.equal(result.sections.summary.pageViewsCtr, 0.05);
+    assert.equal(result.sections.summary.impressionsCtr, 0.017857);
+    assert.equal(result.sections.summary.viewability, 0.58);
+    assert.equal(result.sections.summary.coverage, 0.86);
 
-    // Daily is ascending by date and each row carries currency-unit earnings.
+    // Daily is ascending by date and each row carries currency-unit earnings and new metrics.
     assert.equal(result.sections.daily.ok, true);
     assert.equal(result.sections.daily.rows.length, 2);
     assert.deepEqual(
@@ -169,14 +258,46 @@ test('happy path: report maps by header name, micros converted, daily sorted', a
     );
     assert.equal(result.sections.daily.rows[0].estimatedEarnings, 1);
     assert.equal(result.sections.daily.rows[1].estimatedEarnings, 2.5);
+    assert.equal(result.sections.daily.rows[0].viewability, 0.5);
+    assert.equal(result.sections.daily.rows[1].viewability, 0.64);
+    assert.equal(result.sections.daily.rows[0].coverage, 0.8);
+    assert.equal(result.sections.daily.rows[1].coverage, 0.9);
+
+    // Formats section is populated and sorted descending by earnings.
+    assert.equal(result.sections.formats.ok, true);
+    assert.equal(result.sections.formats.windowDays, 7);
+    assert.equal(result.sections.formats.currency, 'USD');
+    assert.equal(result.sections.formats.totalEarnings, 8);
+    assert.equal(result.sections.formats.rows.length, 2);
+    assert.equal(result.sections.formats.rows[0].format, 'Anchor');
+    assert.equal(result.sections.formats.rows[0].shareRatio, 0.75);
+    assert.equal(result.sections.formats.rows[1].format, 'In-page');
+    assert.equal(result.sections.formats.rows[1].shareRatio, 0.25);
+
+    // Health section is always present when daily report succeeds.
+    assert.equal(result.sections.health.ok, true);
+    assert.ok(Array.isArray(result.sections.health.alerts));
 
     // The account id is embedded without the accounts/ prefix and the bearer
-    // token is sent.
-    const reportCall = stub.calls.find((c) => c.url.includes('/reports:generate'));
-    assert.ok(reportCall.url.includes(`/accounts/${ACCOUNT_ID}/reports:generate`));
-    assert.equal(reportCall.init.headers.authorization, 'Bearer stub-access-token');
-    assert.ok(reportCall.url.includes('dimensions=DATE'));
-    assert.ok(reportCall.url.includes('metrics=ESTIMATED_EARNINGS'));
+    // token is sent on both daily and formats reports.
+    const reportCalls = stub.calls.filter((c) => c.url.includes('/reports:generate'));
+    assert.equal(reportCalls.length, 2);
+
+    const dailyCall = reportCalls.find((c) => !isFormatsRequest(c.url));
+    assert.ok(dailyCall.url.includes(`/accounts/${ACCOUNT_ID}/reports:generate`));
+    assert.equal(dailyCall.init.headers.authorization, 'Bearer stub-access-token');
+    assert.ok(dailyCall.url.includes('dimensions=DATE'));
+    assert.ok(dailyCall.url.includes('metrics=ESTIMATED_EARNINGS'));
+    assert.ok(dailyCall.url.includes('PAGE_VIEWS_CTR'));
+    assert.ok(dailyCall.url.includes('IMPRESSIONS_CTR'));
+    assert.ok(dailyCall.url.includes('ACTIVE_VIEW_VIEWABILITY'));
+    assert.ok(dailyCall.url.includes('AD_REQUESTS_COVERAGE'));
+
+    const formatCall = reportCalls.find((c) => isFormatsRequest(c.url));
+    assert.ok(formatCall.url.includes('dimensions=PLATFORM_TYPE_NAME'));
+    assert.ok(formatCall.url.includes('dimensions=AD_FORMAT_NAME'));
+    assert.ok(formatCall.url.includes('IMPRESSIONS_RPM'));
+    assert.ok(formatCall.url.includes('orderBy=-ESTIMATED_EARNINGS'));
   } finally {
     stub.restore();
   }
@@ -511,4 +632,264 @@ test('fetchAdSense uses the configured timeZone so evening EST does not roll ove
   assert.equal(result.sections.daily.yesterdayDate, '2026-12-14');
   assert.equal(result.sections.daily.today.estimatedEarnings, 10.08);
   assert.equal(result.sections.daily.yesterday.estimatedEarnings, 8.27);
+});
+
+test('shapeReport decodes missing/omitted new health columns gracefully as null', () => {
+  const shaped = shapeReport({
+    headers: [
+      { name: 'DATE', type: 'DIMENSION' },
+      { name: 'ESTIMATED_EARNINGS', type: 'METRIC_CURRENCY', currencyCode: 'USD' },
+      { name: 'PAGE_VIEWS', type: 'METRIC_TALLY' },
+    ],
+    rows: [{ cells: [{ value: '2026-11-01' }, { value: '5.00' }, { value: '100' }] }],
+  });
+
+  assert.equal(shaped.daily[0].pageViewsCtr, null);
+  assert.equal(shaped.daily[0].impressionsCtr, null);
+  assert.equal(shaped.daily[0].viewability, null);
+  assert.equal(shaped.daily[0].coverage, null);
+  assert.equal(shaped.summary.viewability, null);
+  assert.equal(shaped.summary.coverage, null);
+  assert.equal(shaped.summary.pageViewsCtr, 0);
+  assert.equal(shaped.summary.impressionsCtr, null);
+});
+
+test('shapeFormatReport computes shares, sorts earnings desc, and handles empty/null reports', () => {
+  const shaped = shapeFormatReport(formatReportBody(), { days: 7 });
+  assert.equal(shaped.windowDays, 7);
+  assert.equal(shaped.currency, 'USD');
+  assert.equal(shaped.totalEarnings, 8);
+  assert.deepEqual(
+    shaped.rows.map((r) => ({ platform: r.platform, format: r.format, share: r.shareRatio })),
+    [
+      { platform: 'Desktop', format: 'Anchor', share: 0.75 },
+      { platform: 'Mobile', format: 'In-page', share: 0.25 },
+    ],
+  );
+  assert.equal(shaped.rows[0].impressions, 5000);
+  assert.equal(shaped.rows[0].clicks, 120);
+  assert.equal(shaped.rows[0].impressionsCtr, 0.024);
+  assert.equal(shaped.rows[0].impressionsRpm, 1.2);
+  assert.equal(shaped.rows[0].viewability, 0.72);
+
+  const empty = shapeFormatReport({ headers: [], rows: [] }, { days: 7 });
+  assert.equal(empty.totalEarnings, 0);
+  assert.deepEqual(empty.rows, []);
+
+  const missing = shapeFormatReport(null);
+  assert.equal(missing.windowDays, 7);
+  assert.equal(missing.currency, null);
+  assert.equal(missing.totalEarnings, 0);
+  assert.deepEqual(missing.rows, []);
+});
+
+test('fetchAdSense degrades only sections.formats on HTTP 403 or 500 while daily succeeds', async () => {
+  for (const status of [403, 500]) {
+    const stub = stubFetch([
+      TOKEN_ENTRY,
+      {
+        match: (url) => url.includes('/reports:generate') && isFormatsRequest(url),
+        response: () => jsonResponse({ error: { message: 'formats forbidden' } }, { status }),
+      },
+      {
+        match: (url) => url.includes('/reports:generate'),
+        response: () => jsonResponse(reportBody()),
+      },
+    ]);
+
+    try {
+      const result = await fetchAdSense({ accountId: ACCOUNT_ID }, { fetchImpl: globalThis.fetch });
+      assert.equal(result.ok, true, `source stays ok when formats returns ${status}`);
+      assert.equal(result.sections.summary.ok, true);
+      assert.equal(result.sections.daily.ok, true);
+      assert.equal(result.sections.health.ok, true);
+      assert.equal(result.sections.formats.ok, false);
+      assert.match(result.sections.formats.error, new RegExp(`HTTP ${status}`));
+      assert.match(result.sections.formats.error, /formats forbidden/);
+    } finally {
+      stub.restore();
+    }
+  }
+});
+
+test('fetchAdSense rolls up MTD weighted CTR, viewability, and coverage', async () => {
+  const report = {
+    headers: reportBody().headers,
+    rows: [
+      {
+        cells: [
+          { value: '2026-11-30' },
+          { value: '10.00' },
+          { value: '2000' },
+          { value: '5000' },
+          { value: '40' },
+          { value: '5.00' },
+          { value: '0.02' },
+          { value: '0.008' },
+          { value: '0.30' },
+          { value: '0.50' },
+        ],
+      },
+      {
+        cells: [
+          { value: '2026-12-01' },
+          { value: '4.00' },
+          { value: '1000' },
+          { value: '2000' },
+          { value: '20' },
+          { value: '4.00' },
+          { value: '0.02' },
+          { value: '0.01' },
+          { value: '0.60' },
+          { value: '0.80' },
+        ],
+      },
+      {
+        cells: [
+          { value: '2026-12-02' },
+          { value: '8.00' },
+          { value: '3000' },
+          { value: '6000' },
+          { value: '100' },
+          { value: '2.67' },
+          { value: '0.033333' },
+          { value: '0.016667' },
+          { value: '0.70' },
+          { value: '0.90' },
+        ],
+      },
+    ],
+  };
+
+  const result = await fetchAdSense(
+    { accountId: ACCOUNT_ID, timeZone: 'UTC' },
+    {
+      now: () => new Date('2026-12-02T12:00:00Z'),
+      tokenFn: async () => 'stub-token',
+      fetchImpl: async (url) =>
+        jsonResponse(isFormatsRequest(String(url)) ? formatReportBody() : report),
+    },
+  );
+
+  assert.equal(result.ok, true);
+  // MTD only includes 2026-12-01 and 2026-12-02 (excludes 2026-11-30).
+  assert.equal(result.sections.mtd.pageViews, 4000);
+  assert.equal(result.sections.mtd.impressions, 8000);
+  assert.equal(result.sections.mtd.clicks, 120);
+  assert.equal(result.sections.mtd.pageViewsCtr, 0.03);
+  assert.equal(result.sections.mtd.impressionsCtr, 0.015);
+  // Viewability weighted by impressions: (0.60*2000 + 0.70*6000) / 8000 = 0.675
+  assert.equal(result.sections.mtd.viewability, 0.675);
+  // Coverage weighted by pageViews: (0.80*1000 + 0.90*3000) / 4000 = 0.875
+  assert.equal(result.sections.mtd.coverage, 0.875);
+});
+
+function makeDailySeries(count, overrides = {}) {
+  const rows = [];
+  const start = Date.parse('2026-11-01T00:00:00Z');
+  for (let i = 0; i < count; i += 1) {
+    const date = new Date(start + i * 86400000).toISOString().slice(0, 10);
+    rows.push({
+      date,
+      estimatedEarnings: 5,
+      pageViews: 1000,
+      impressions: 2500,
+      clicks: 20,
+      rpm: 5,
+      pageViewsCtr: 0.02,
+      impressionsCtr: 0.008,
+      viewability: 0.62,
+      coverage: 0.88,
+      ...overrides[i],
+    });
+  }
+  return rows;
+}
+
+test('computeHealthSignals returns empty alerts and clean baseline on normal series', () => {
+  const rows = makeDailySeries(12, {
+    10: { pageViewsCtr: 0.022, viewability: 0.6, coverage: 0.85 }, // yesterday
+    11: { pageViewsCtr: 0.09, impressions: 200, viewability: 0.2, coverage: 0.4 }, // noisy today
+  });
+
+  const health = computeHealthSignals(rows);
+  assert.equal(health.ok, true);
+  assert.deepEqual(health.alerts, []);
+  // Baseline excludes today & yesterday (indices 0..9 only).
+  assert.equal(health.baseline.pageViewsCtr, 0.02);
+  assert.equal(health.baseline.impressionsCtr, 0.008);
+  assert.equal(health.baseline.viewability, 0.62);
+  assert.equal(health.baseline.coverage, 0.88);
+});
+
+test('computeHealthSignals triggers ctrSpike on latest complete day and high-volume today only', () => {
+  // Latest complete day (index 10) spikes >= 2x baseline (0.02 -> 0.05) and >= 0.03.
+  const yesterdaySpike = makeDailySeries(12, {
+    10: { pageViewsCtr: 0.05, clicks: 50 },
+    11: { pageViewsCtr: 0.02, impressions: 100 },
+  });
+  const res1 = computeHealthSignals(yesterdaySpike);
+  assert.ok(res1.alerts.some((a) => a.code === 'ctrSpike' && a.severity === 'warn'));
+
+  // Today (index 11) spikes with impressions >= 500 -> triggers.
+  const todaySpike = makeDailySeries(12, {
+    11: { pageViewsCtr: 0.045, clicks: 45, impressions: 600 },
+  });
+  const res2 = computeHealthSignals(todaySpike);
+  assert.ok(res2.alerts.some((a) => a.code === 'ctrSpike'));
+
+  // Today spikes with impressions < 500 -> ignored (uses yesterday).
+  const todayNoisy = makeDailySeries(12, {
+    11: { pageViewsCtr: 0.08, clicks: 80, impressions: 499 },
+  });
+  const res3 = computeHealthSignals(todayNoisy);
+  assert.ok(!res3.alerts.some((a) => a.code === 'ctrSpike'));
+
+  // >= 2x baseline (0.01 -> 0.025) but < 0.03 minimum -> does not trigger.
+  const belowMin = makeDailySeries(12, {
+    0: { clicks: 10, pageViewsCtr: 0.01 },
+    1: { clicks: 10, pageViewsCtr: 0.01 },
+    2: { clicks: 10, pageViewsCtr: 0.01 },
+    3: { clicks: 10, pageViewsCtr: 0.01 },
+    4: { clicks: 10, pageViewsCtr: 0.01 },
+    5: { clicks: 10, pageViewsCtr: 0.01 },
+    6: { clicks: 10, pageViewsCtr: 0.01 },
+    7: { clicks: 10, pageViewsCtr: 0.01 },
+    8: { clicks: 10, pageViewsCtr: 0.01 },
+    9: { clicks: 10, pageViewsCtr: 0.01 },
+    10: { clicks: 25, pageViewsCtr: 0.025 },
+  });
+  const res4 = computeHealthSignals(belowMin);
+  assert.ok(!res4.alerts.some((a) => a.code === 'ctrSpike'));
+});
+
+test('computeHealthSignals triggers lowViewability (floor & drop) and lowCoverage', () => {
+  // Below 35% floor.
+  const floorRows = makeDailySeries(12, {
+    10: { viewability: 0.31, coverage: 0.60 },
+  });
+  const floorHealth = computeHealthSignals(floorRows);
+  assert.ok(floorHealth.alerts.some((a) => a.code === 'lowViewability'));
+  assert.ok(floorHealth.alerts.some((a) => a.code === 'lowCoverage'));
+
+  // Above 35% floor (0.45) but dropped > 15pp below 0.62 baseline (17pp drop).
+  const dropRows = makeDailySeries(12, {
+    10: { viewability: 0.45, coverage: 0.80 },
+  });
+  const dropHealth = computeHealthSignals(dropRows);
+  const viewAlert = dropHealth.alerts.find((a) => a.code === 'lowViewability');
+  assert.ok(viewAlert, 'sharp drop triggers lowViewability');
+  assert.match(viewAlert.detail, /dropped 17\.0 pp/);
+  assert.ok(!dropHealth.alerts.some((a) => a.code === 'lowCoverage'));
+
+  // Empty series returns safe nulls and no alerts.
+  const empty = computeHealthSignals([]);
+  assert.equal(empty.ok, true);
+  assert.deepEqual(empty.alerts, []);
+  assert.deepEqual(empty.baseline, {
+    pageViewsCtr: null,
+    impressionsCtr: null,
+    viewability: null,
+    coverage: null,
+  });
 });

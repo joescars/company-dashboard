@@ -264,6 +264,42 @@ export interface AdSenseDailyRow {
   impressions: number | null;
   clicks: number | null;
   rpm?: number | null;
+  pageViewsCtr?: number | null;
+  impressionsCtr?: number | null;
+  viewability?: number | null;
+  coverage?: number | null;
+}
+
+export interface AdSenseSummary {
+  currency: string | null;
+  estimatedEarnings: number | null;
+  pageViews: number | null;
+  impressions: number | null;
+  clicks: number | null;
+  rpm: number | null;
+  pageViewsCtr?: number | null;
+  impressionsCtr?: number | null;
+  viewability?: number | null;
+  coverage?: number | null;
+}
+
+export interface AdSenseFormatRow {
+  platform: string | null;
+  format: string | null;
+  estimatedEarnings: number | null;
+  shareRatio: number | null;
+  impressions: number | null;
+  clicks: number | null;
+  impressionsCtr: number | null;
+  impressionsRpm: number | null;
+  viewability: number | null;
+}
+
+export interface AdSenseHealthAlert {
+  code: string;
+  severity: 'warn';
+  label: string;
+  detail: string;
 }
 
 export interface AdSensePayload {
@@ -271,24 +307,13 @@ export interface AdSensePayload {
   fetchedAt: string;
   period: { startDate: string; endDate: string };
   sections: {
-    summary?: Section<{
-      currency: string | null;
-      estimatedEarnings: number | null;
-      pageViews: number | null;
-      impressions: number | null;
-      clicks: number | null;
-      rpm: number | null;
-    }>;
-    mtd?: Section<{
-      currency: string | null;
-      startDate: string;
-      endDate: string;
-      estimatedEarnings: number | null;
-      pageViews: number | null;
-      impressions: number | null;
-      clicks: number | null;
-      rpm: number | null;
-    }>;
+    summary?: Section<AdSenseSummary>;
+    mtd?: Section<
+      AdSenseSummary & {
+        startDate: string;
+        endDate: string;
+      }
+    >;
     daily?: Section<{
       currency: string | null;
       todayDate?: string;
@@ -297,6 +322,21 @@ export interface AdSensePayload {
       yesterday?: AdSenseDailyRow | null;
       rows?: AdSenseDailyRow[];
       days?: AdSenseDailyRow[];
+    }>;
+    formats?: Section<{
+      windowDays: number;
+      currency: string | null;
+      totalEarnings: number | null;
+      rows: AdSenseFormatRow[];
+    }>;
+    health?: Section<{
+      alerts: AdSenseHealthAlert[];
+      baseline?: {
+        pageViewsCtr: number | null;
+        impressionsCtr: number | null;
+        viewability: number | null;
+        coverage: number | null;
+      };
     }>;
   };
   errors: Record<string, string> | null;

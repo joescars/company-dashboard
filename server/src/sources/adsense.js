@@ -41,7 +41,40 @@ const DIMENSIONS = ['DATE'];
  * We map cells back to fields BY HEADER NAME, never by position, so this order
  * only affects the request, not how the response is decoded.
  */
-const METRICS = ['ESTIMATED_EARNINGS', 'PAGE_VIEWS', 'IMPRESSIONS', 'CLICKS', 'PAGE_VIEWS_RPM'];
+const METRICS = [
+  'ESTIMATED_EARNINGS',
+  'PAGE_VIEWS',
+  'IMPRESSIONS',
+  'CLICKS',
+  'PAGE_VIEWS_RPM',
+  'PAGE_VIEWS_CTR',
+  'IMPRESSIONS_CTR',
+  'ACTIVE_VIEW_VIEWABILITY',
+  'AD_REQUESTS_COVERAGE',
+];
+
+/** Trailing window for the Ad Format x Platform breakdown. */
+const FORMAT_LOOKBACK_DAYS = 7;
+
+/** Dimensions and metrics for the Ad Format x Platform report. */
+const FORMAT_DIMENSIONS = ['PLATFORM_TYPE_NAME', 'AD_FORMAT_NAME'];
+const FORMAT_METRICS = [
+  'ESTIMATED_EARNINGS',
+  'IMPRESSIONS',
+  'CLICKS',
+  'IMPRESSIONS_CTR',
+  'IMPRESSIONS_RPM',
+  'ACTIVE_VIEW_VIEWABILITY',
+];
+const FORMAT_ORDER_BY = '-ESTIMATED_EARNINGS';
+
+/** Health signal thresholds. */
+const CTR_SPIKE_MULTIPLIER = 2.0;
+const CTR_SPIKE_MIN = 0.03;
+const CTR_TODAY_MIN_IMPRESSIONS = 500;
+const VIEWABILITY_MIN = 0.35;
+const VIEWABILITY_MAX_DROP = 0.15;
+const COVERAGE_MIN = 0.65;
 
 /** Earnings arrive in micros (1e6 units of the account currency). */
 const MICROS_PER_UNIT = 1e6;
@@ -91,10 +124,85 @@ function headerIndex(headers) {
 
 /** A currency header's ISO-4217 code, from whichever column carries it. */
 function currencyFromHeaders(headers) {
-  const header = (Array.isArray(headers) ? headers : []).find(
+  const list = Array.isArray(headers) ? headers : [];
+  const preferred = list.find(
     (entry) => entry?.name === 'ESTIMATED_EARNINGS' && entry?.currencyCode,
   );
-  return header?.currencyCode ?? null;
+  if (preferred?.currencyCode) return preferred.currencyCode;
+  const fallback = list.find((entry) => entry?.currencyCode);
+  return fallback?.currencyCode ?? null;
+}
+
+/**
+ * Weighted average of `field` across rows using `weightField` as weight.
+ * Falls back to the unweighted mean of non-null `field` values when total
+ * positive weight is 0 (e.g. a zero-impression day reporting coverage).
+ * Returns null when no row carries a finite numeric `field`.
+ */
+function weightedAverage(rows, field, weightField) {
+  let weightedSum = 0;
+  let totalWeight = 0;
+  let plainSum = 0;
+  let plainCount = 0;
+
+  for (const row of rows) {
+    const value = num(row?.[field]);
+    if (value === null) continue;
+    plainSum += value;
+    plainCount += 1;
+    const weight = num(row?.[weightField]);
+    if (weight !== null && weight > 0) {
+      weightedSum += value * weight;
+      totalWeight += weight;
+    }
+  }
+
+  if (totalWeight > 0) return round(weightedSum / totalWeight);
+  if (plainCount > 0) return round(plainSum / plainCount);
+  return null;
+}
+
+/** Roll up aggregate metrics from a set of decoded daily rows. */
+function rollupDailyMetrics(rows) {
+  let earningsTotal = 0;
+  let pageViews = 0;
+  let impressions = 0;
+  let clicks = 0;
+
+  for (const row of rows) {
+    earningsTotal += row.estimatedEarnings ?? 0;
+    pageViews += row.pageViews ?? 0;
+    impressions += row.impressions ?? 0;
+    clicks += row.clicks ?? 0;
+  }
+
+  const estimatedEarnings = round(earningsTotal);
+  const rpm =
+    pageViews > 0 && Number.isFinite(estimatedEarnings)
+      ? round((estimatedEarnings / pageViews) * 1000)
+      : null;
+  const pageViewsCtr =
+    pageViews > 0
+      ? round(clicks / pageViews)
+      : weightedAverage(rows, 'pageViewsCtr', 'pageViews');
+  const impressionsCtr =
+    impressions > 0
+      ? round(clicks / impressions)
+      : weightedAverage(rows, 'impressionsCtr', 'impressions');
+  const viewability = weightedAverage(rows, 'viewability', 'impressions');
+  const coverage = weightedAverage(rows, 'coverage', 'pageViews');
+
+  return {
+    estimatedEarnings,
+    pageViews,
+    impressions,
+    clicks,
+    rpm,
+    pageViewsCtr,
+    impressionsCtr,
+    viewability,
+    coverage,
+  };
 }
 
 /**
@@ -117,6 +225,10 @@ function decodeRow(row, index) {
     impressions: num(pick('IMPRESSIONS')),
     clicks: num(pick('CLICKS')),
     rpm: num(pick('PAGE_VIEWS_RPM')),
+    pageViewsCtr: num(pick('PAGE_VIEWS_CTR')),
+    impressionsCtr: num(pick('IMPRESSIONS_CTR')),
+    viewability: num(pick('ACTIVE_VIEW_VIEWABILITY')),
+    coverage: num(pick('AD_REQUESTS_COVERAGE')),
   };
 }
 
@@ -136,48 +248,214 @@ export function shapeReport(report, { days = DEFAULT_LOOKBACK_DAYS } = {}) {
   const rawRows = Array.isArray(report?.rows) ? report.rows : [];
   const decoded = rawRows.map((row) => decodeRow(row, index));
 
-  let earningsTotal = 0;
-  let pageViews = 0;
-  let impressions = 0;
-  let clicks = 0;
-
   const daily = decoded
-    .map((row) => {
-      earningsTotal += row.estimatedEarnings ?? 0;
-      pageViews += row.pageViews ?? 0;
-      impressions += row.impressions ?? 0;
-      clicks += row.clicks ?? 0;
-
-      return {
-        date: row.date,
-        estimatedEarnings: round(row.estimatedEarnings),
-        pageViews: row.pageViews,
-        impressions: row.impressions,
-        clicks: row.clicks,
-        rpm: round(row.rpm),
-      };
-    })
+    .map((row) => ({
+      date: row.date,
+      estimatedEarnings: round(row.estimatedEarnings),
+      pageViews: row.pageViews,
+      impressions: row.impressions,
+      clicks: row.clicks,
+      rpm: round(row.rpm),
+      pageViewsCtr: round(row.pageViewsCtr),
+      impressionsCtr: round(row.impressionsCtr),
+      viewability: round(row.viewability),
+      coverage: round(row.coverage),
+    }))
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-
-  // The summary rolls the per-day numbers up. RPM is a ratio, so recompute it
-  // from the summed totals rather than summing per-day RPMs.
-  const estimatedEarnings = round(earningsTotal);
-  const rpm =
-    pageViews > 0 && Number.isFinite(estimatedEarnings)
-      ? round((estimatedEarnings / pageViews) * 1000)
-      : null;
 
   return {
     windowDays: days,
     currency,
-    summary: {
-      estimatedEarnings,
-      pageViews,
-      impressions,
-      clicks,
-      rpm,
-    },
+    summary: rollupDailyMetrics(daily),
     daily,
+  };
+}
+
+/**
+ * Reduce a `PLATFORM_TYPE_NAME` × `AD_FORMAT_NAME` `ReportResult` into a
+ * sorted breakdown with each row's share of total earnings.
+ */
+export function shapeFormatReport(report, { days = FORMAT_LOOKBACK_DAYS } = {}) {
+  const headers = report?.headers ?? [];
+  const index = headerIndex(headers);
+  const currency = currencyFromHeaders(headers) ?? report?.currencyCode ?? null;
+  const rawRows = Array.isArray(report?.rows) ? report.rows : [];
+
+  let earningsSum = 0;
+  const parsed = rawRows.map((row) => {
+    const cells = Array.isArray(row) ? row : (row?.cells ?? []);
+    const valueAt = (position) =>
+      position === undefined ? undefined : (cells[position]?.value ?? cells[position]);
+    const pick = (name) => valueAt(index.get(name));
+    const estimatedEarnings = num(pick('ESTIMATED_EARNINGS'));
+    earningsSum += estimatedEarnings ?? 0;
+
+    return {
+      platform: pick('PLATFORM_TYPE_NAME') ?? null,
+      format: pick('AD_FORMAT_NAME') ?? null,
+      estimatedEarnings: round(estimatedEarnings),
+      impressions: num(pick('IMPRESSIONS')),
+      clicks: num(pick('CLICKS')),
+      impressionsCtr: round(num(pick('IMPRESSIONS_CTR'))),
+      impressionsRpm: round(num(pick('IMPRESSIONS_RPM'))),
+      viewability: round(num(pick('ACTIVE_VIEW_VIEWABILITY'))),
+    };
+  });
+
+  const totalEarnings = round(earningsSum);
+  const rows = parsed
+    .map((row) => ({
+      platform: row.platform,
+      format: row.format,
+      estimatedEarnings: row.estimatedEarnings,
+      shareRatio:
+        totalEarnings > 0 && row.estimatedEarnings !== null
+          ? round(row.estimatedEarnings / totalEarnings)
+          : null,
+      impressions: row.impressions,
+      clicks: row.clicks,
+      impressionsCtr: row.impressionsCtr,
+      impressionsRpm: row.impressionsRpm,
+      viewability: row.viewability,
+    }))
+    .sort((a, b) => {
+      const aVal = a.estimatedEarnings ?? -Infinity;
+      const bVal = b.estimatedEarnings ?? -Infinity;
+      if (aVal !== bVal) return bVal - aVal;
+      return String(a.format ?? '').localeCompare(String(b.format ?? ''));
+    });
+
+  return {
+    windowDays: days,
+    currency,
+    totalEarnings,
+    rows,
+  };
+}
+
+/**
+ * Compute deterministic health / anomaly signals from a daily AdSense series.
+ *
+ * Baseline is computed from trailing prior days strictly excluding today and
+ * yesterday so a sudden anomaly does not dilute its own baseline.
+ */
+export function computeHealthSignals(dailyRows, { todayDate, yesterdayDate } = {}) {
+  const rows = (Array.isArray(dailyRows) ? dailyRows : [])
+    .filter((row) => row && typeof row.date === 'string' && row.date.length > 0)
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+
+  if (rows.length === 0) {
+    return {
+      ok: true,
+      alerts: [],
+      baseline: {
+        pageViewsCtr: null,
+        impressionsCtr: null,
+        viewability: null,
+        coverage: null,
+      },
+    };
+  }
+
+  let todayRow = null;
+  let latestComplete = null;
+  let baselineRows = [];
+
+  if (todayDate) {
+    const resolvedYesterday = yesterdayDate ?? shiftIsoDate(todayDate, -1);
+    todayRow = rows.find((row) => row.date === todayDate) ?? null;
+    latestComplete =
+      rows.find((row) => row.date === resolvedYesterday) ??
+      rows.filter((row) => row.date < todayDate).at(-1) ??
+      null;
+    baselineRows = rows.filter((row) => row.date < resolvedYesterday);
+  } else if (rows.length >= 3) {
+    todayRow = rows[rows.length - 1];
+    latestComplete = rows[rows.length - 2];
+    baselineRows = rows.slice(0, -2);
+  } else if (rows.length === 2) {
+    todayRow = rows[1];
+    latestComplete = rows[0];
+    baselineRows = [];
+  } else {
+    todayRow = rows[0];
+    latestComplete = rows[0];
+    baselineRows = [];
+  }
+
+  const baselineRollup = rollupDailyMetrics(baselineRows);
+  const baseline = {
+    pageViewsCtr: baselineRollup.pageViewsCtr,
+    impressionsCtr: baselineRollup.impressionsCtr,
+    viewability: baselineRollup.viewability,
+    coverage: baselineRollup.coverage,
+  };
+
+  const alerts = [];
+
+  // 1. CTR spike: check today when impressions >= 500, otherwise latest complete day.
+  const ctrTarget =
+    todayRow && (num(todayRow.impressions) ?? 0) >= CTR_TODAY_MIN_IMPRESSIONS
+      ? todayRow
+      : latestComplete;
+  const targetCtr =
+    num(ctrTarget?.pageViewsCtr) ??
+    ((num(ctrTarget?.pageViews) ?? 0) > 0 && num(ctrTarget?.clicks) !== null
+      ? round(num(ctrTarget.clicks) / num(ctrTarget.pageViews))
+      : null);
+
+  if (
+    targetCtr !== null &&
+    baseline.pageViewsCtr !== null &&
+    baseline.pageViewsCtr > 0 &&
+    targetCtr >= CTR_SPIKE_MULTIPLIER * baseline.pageViewsCtr &&
+    targetCtr >= CTR_SPIKE_MIN
+  ) {
+    const ratio = (targetCtr / baseline.pageViewsCtr).toFixed(1);
+    alerts.push({
+      code: 'ctrSpike',
+      severity: 'warn',
+      label: 'CTR spike',
+      detail: `Page CTR ${(targetCtr * 100).toFixed(2)}% on ${ctrTarget.date} vs ${(baseline.pageViewsCtr * 100).toFixed(2)}% baseline (${ratio}×)`,
+    });
+  }
+
+  // 2. Low viewability: < 35% floor or > 15pp drop below baseline on latest complete day.
+  const latestViewability = num(latestComplete?.viewability);
+  if (latestViewability !== null) {
+    const belowFloor = latestViewability < VIEWABILITY_MIN;
+    const drop =
+      baseline.viewability !== null ? baseline.viewability - latestViewability : null;
+    const sharpDrop = drop !== null && drop > VIEWABILITY_MAX_DROP;
+
+    if (belowFloor || sharpDrop) {
+      const detail = belowFloor
+        ? `Viewability ${(latestViewability * 100).toFixed(1)}% on ${latestComplete.date} is below 35% floor`
+        : `Viewability ${(latestViewability * 100).toFixed(1)}% on ${latestComplete.date} dropped ${(drop * 100).toFixed(1)} pp from ${(baseline.viewability * 100).toFixed(1)}% baseline`;
+      alerts.push({
+        code: 'lowViewability',
+        severity: 'warn',
+        label: 'Low viewability',
+        detail,
+      });
+    }
+  }
+
+  // 3. Low coverage: < 65% floor on latest complete day.
+  const latestCoverage = num(latestComplete?.coverage);
+  if (latestCoverage !== null && latestCoverage < COVERAGE_MIN) {
+    alerts.push({
+      code: 'lowCoverage',
+      severity: 'warn',
+      label: 'Low coverage',
+      detail: `Coverage ${(latestCoverage * 100).toFixed(1)}% on ${latestComplete.date} is below 65% floor`,
+    });
+  }
+
+  return {
+    ok: true,
+    alerts,
+    baseline,
   };
 }
 
@@ -203,10 +481,14 @@ function appendList(params, key, values) {
   for (const value of values) params.append(key, value);
 }
 
-function buildReportUrl(accountId, period) {
+function buildReportUrl(
+  accountId,
+  period,
+  { dimensions = DIMENSIONS, metrics = METRICS, orderBy } = {},
+) {
   const params = new URLSearchParams();
-  appendList(params, 'dimensions', DIMENSIONS);
-  appendList(params, 'metrics', METRICS);
+  appendList(params, 'dimensions', dimensions);
+  appendList(params, 'metrics', metrics);
 
   const start = dateObject(period.startDate);
   const end = dateObject(period.endDate);
@@ -217,6 +499,7 @@ function buildReportUrl(accountId, period) {
   params.append('endDate.month', String(end.month));
   params.append('endDate.day', String(end.day));
   params.append('reportingTimeZone', 'ACCOUNT_TIME_ZONE');
+  if (orderBy) params.append('orderBy', orderBy);
 
   return `${API_BASE}/accounts/${encodeURIComponent(accountId)}/reports:generate?${params.toString()}`;
 }
@@ -230,13 +513,16 @@ function errorDetail(parsed, text, status) {
  * Fetch one report section. Returns `{ ok: true, report }` on success or
  * `{ ok: false, error }` on any failure — never throws for an upstream error.
  */
-async function getReport({ accountId, token, period, fetchImpl }) {
+async function getReport({ accountId, token, period, fetchImpl, dimensions, metrics, orderBy }) {
   let response;
   try {
-    response = await fetchImpl(buildReportUrl(accountId, period), {
-      method: 'GET',
-      headers: { authorization: `Bearer ${token}` },
-    });
+    response = await fetchImpl(
+      buildReportUrl(accountId, period, { dimensions, metrics, orderBy }),
+      {
+        method: 'GET',
+        headers: { authorization: `Bearer ${token}` },
+      },
+    );
   } catch (error) {
     return { ok: false, error: `adsense request failed: ${error.message}` };
   }
@@ -310,12 +596,28 @@ export async function fetchAdSense(
     return { ok: false, fetchedAt: stamp.toISOString(), period, sections };
   }
 
-  const reportResult = await getReport({ accountId, token, period, fetchImpl: doFetch });
+  const formatPeriod = trailingPeriod(FORMAT_LOOKBACK_DAYS, stamp, timeZone);
+
+  const [reportResult, formatsResult] = await Promise.all([
+    getReport({ accountId, token, period, fetchImpl: doFetch }),
+    getReport({
+      accountId,
+      token,
+      period: formatPeriod,
+      fetchImpl: doFetch,
+      dimensions: FORMAT_DIMENSIONS,
+      metrics: FORMAT_METRICS,
+      orderBy: FORMAT_ORDER_BY,
+    }),
+  ]);
 
   if (!reportResult.ok) {
-    // Both sections derive from the one report; a fetch failure fails both.
+    // summary/daily/mtd/health derive from the daily report; a failure fails them.
     sections.summary = { ok: false, error: reportResult.error };
     sections.daily = { ok: false, error: reportResult.error };
+    sections.formats = formatsResult.ok
+      ? { ok: true, ...shapeFormatReport(formatsResult.report, { days: FORMAT_LOOKBACK_DAYS }) }
+      : { ok: false, error: formatsResult.error };
     return { ok: false, fetchedAt: stamp.toISOString(), period, sections };
   }
 
@@ -324,21 +626,7 @@ export async function fetchAdSense(
   const yesterdayDate = shiftIsoDate(todayDate, -1);
   const monthStart = monthStartIso(stamp, timeZone);
   const mtdRows = shaped.daily.filter((row) => typeof row.date === 'string' && row.date >= monthStart);
-  let mtdEarnings = 0;
-  let mtdPageViews = 0;
-  let mtdImpressions = 0;
-  let mtdClicks = 0;
-  for (const row of mtdRows) {
-    mtdEarnings += row.estimatedEarnings ?? 0;
-    mtdPageViews += row.pageViews ?? 0;
-    mtdImpressions += row.impressions ?? 0;
-    mtdClicks += row.clicks ?? 0;
-  }
-  const mtdEarningsRounded = round(mtdEarnings);
-  const mtdRpm =
-    mtdPageViews > 0 && Number.isFinite(mtdEarningsRounded)
-      ? round((mtdEarningsRounded / mtdPageViews) * 1000)
-      : null;
+  const mtdRollup = rollupDailyMetrics(mtdRows);
 
   const today = shaped.daily.find((row) => row.date === todayDate) ?? null;
   const yesterday = shaped.daily.find((row) => row.date === yesterdayDate) ?? null;
@@ -353,11 +641,7 @@ export async function fetchAdSense(
     currency: shaped.currency,
     startDate: monthStart,
     endDate: todayDate,
-    estimatedEarnings: mtdEarningsRounded,
-    pageViews: mtdPageViews,
-    impressions: mtdImpressions,
-    clicks: mtdClicks,
-    rpm: mtdRpm,
+    ...mtdRollup,
   };
   sections.daily = {
     ok: true,
@@ -368,8 +652,12 @@ export async function fetchAdSense(
     yesterday,
     rows: shaped.daily,
   };
+  sections.formats = formatsResult.ok
+    ? { ok: true, ...shapeFormatReport(formatsResult.report, { days: FORMAT_LOOKBACK_DAYS }) }
+    : { ok: false, error: formatsResult.error };
+  sections.health = computeHealthSignals(shaped.daily, { todayDate, yesterdayDate });
 
-  // The whole source is ok if any section succeeded.
+  // The whole source is ok if summary/daily succeeded (formats is non-fatal).
   const ok = Boolean(sections.summary?.ok || sections.daily?.ok);
 
   return { ok, fetchedAt: stamp.toISOString(), period, sections };

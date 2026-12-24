@@ -445,8 +445,11 @@ type AdSenseWindow = 'today' | 'yesterday' | '30d';
 
 export function AdSensePanel({ payload }: { payload: AdSensePayload }) {
   const [windowKey, setWindowKey] = useState<AdSenseWindow>('today');
+  const [showFormats, setShowFormats] = useState(false);
   const summary = payload.sections?.summary;
   const daily = payload.sections?.daily;
+  const formats = payload.sections?.formats;
+  const health = payload.sections?.health;
   const currency = (daily?.ok ? daily.currency : null) ?? (summary?.ok ? summary.currency : null);
   const dailyRows = daily?.ok ? (daily.rows ?? daily.days ?? []) : [];
 
@@ -470,6 +473,23 @@ export function AdSensePanel({ payload }: { payload: AdSensePayload }) {
           impressionsHint: `Yesterday: ${count(yesterday?.impressions ?? 0)}`,
           clicks: today?.clicks ?? 0,
           clicksHint: `Yesterday: ${count(yesterday?.clicks ?? 0)}`,
+          pageViewsCtr: today?.pageViewsCtr ?? null,
+          ctrHint:
+            today?.impressionsCtr !== null && today?.impressionsCtr !== undefined
+              ? `Impr. ${percentFromRatio(today.impressionsCtr)}`
+              : yesterday?.pageViewsCtr !== null && yesterday?.pageViewsCtr !== undefined
+                ? `Yesterday: ${percentFromRatio(yesterday.pageViewsCtr)}`
+                : undefined,
+          viewability: today?.viewability ?? null,
+          viewabilityHint:
+            yesterday?.viewability !== null && yesterday?.viewability !== undefined
+              ? `Yesterday: ${percentFromRatio(yesterday.viewability)}`
+              : undefined,
+          coverage: today?.coverage ?? null,
+          coverageHint:
+            yesterday?.coverage !== null && yesterday?.coverage !== undefined
+              ? `Yesterday: ${percentFromRatio(yesterday.coverage)}`
+              : undefined,
         }
       : activeWindow === 'yesterday'
         ? {
@@ -483,6 +503,15 @@ export function AdSensePanel({ payload }: { payload: AdSensePayload }) {
             impressionsHint: undefined,
             clicks: yesterday?.clicks ?? 0,
             clicksHint: undefined,
+            pageViewsCtr: yesterday?.pageViewsCtr ?? null,
+            ctrHint:
+              yesterday?.impressionsCtr !== null && yesterday?.impressionsCtr !== undefined
+                ? `Impr. ${percentFromRatio(yesterday.impressionsCtr)}`
+                : undefined,
+            viewability: yesterday?.viewability ?? null,
+            viewabilityHint: undefined,
+            coverage: yesterday?.coverage ?? null,
+            coverageHint: undefined,
           }
         : {
             earnings: summary?.ok ? summary.estimatedEarnings : null,
@@ -495,7 +524,25 @@ export function AdSensePanel({ payload }: { payload: AdSensePayload }) {
             impressionsHint: undefined,
             clicks: summary?.ok ? summary.clicks : null,
             clicksHint: undefined,
+            pageViewsCtr: summary?.ok ? (summary.pageViewsCtr ?? null) : null,
+            ctrHint:
+              summary?.ok && summary.impressionsCtr !== null && summary.impressionsCtr !== undefined
+                ? `Impr. ${percentFromRatio(summary.impressionsCtr)}`
+                : undefined,
+            viewability: summary?.ok ? (summary.viewability ?? null) : null,
+            viewabilityHint: undefined,
+            coverage: summary?.ok ? (summary.coverage ?? null) : null,
+            coverageHint: undefined,
           };
+
+  const healthAlerts = health?.ok && Array.isArray(health.alerts) ? health.alerts : [];
+  const formatRows =
+    formats?.ok && Array.isArray(formats.rows)
+      ? [...formats.rows].sort(
+          (a, b) => (num(b.estimatedEarnings) ?? -Infinity) - (num(a.estimatedEarnings) ?? -Infinity),
+        )
+      : [];
+  const formatCurrency = (formats?.ok ? formats.currency : null) ?? currency;
 
   return (
     <>
@@ -519,6 +566,22 @@ export function AdSensePanel({ payload }: { payload: AdSensePayload }) {
             >
               {option.label}
             </button>
+          ))}
+        </div>
+      ) : null}
+
+      {healthAlerts.length > 0 ? (
+        <div className="health-chips" role="status" aria-label="AdSense health warnings">
+          {healthAlerts.map((alert) => (
+            <span
+              key={alert.code}
+              className="health-chip"
+              data-severity={alert.severity}
+              title={alert.detail}
+            >
+              <span aria-hidden="true">⚠</span>
+              {alert.label}
+            </span>
           ))}
         </div>
       ) : null}
@@ -549,6 +612,21 @@ export function AdSensePanel({ payload }: { payload: AdSensePayload }) {
           value={count(activeStats.clicks)}
           hint={activeStats.clicksHint}
         />
+        <Stat
+          label="CTR"
+          value={percentFromRatio(activeStats.pageViewsCtr)}
+          hint={activeStats.ctrHint}
+        />
+        <Stat
+          label="Viewability"
+          value={percentFromRatio(activeStats.viewability)}
+          hint={activeStats.viewabilityHint}
+        />
+        <Stat
+          label="Coverage"
+          value={percentFromRatio(activeStats.coverage)}
+          hint={activeStats.coverageHint}
+        />
       </div>
 
       {daily?.ok && dailyRows.length > 0 ? (
@@ -558,6 +636,46 @@ export function AdSensePanel({ payload }: { payload: AdSensePayload }) {
         />
       ) : null}
 
+      {formats?.ok ? (
+        <div className="adsense-formats">
+          <button
+            type="button"
+            className="adsense-formats__toggle"
+            aria-expanded={showFormats}
+            onClick={() => setShowFormats((open) => !open)}
+          >
+            <span>
+              {showFormats ? '▾' : '▸'} Ad formats ({formats.windowDays}d)
+            </span>
+            <span className="adsense-formats__count">{formatRows.length}</span>
+          </button>
+          {showFormats ? (
+            <DataTable
+              columns={[
+                { key: 'format', label: 'Format' },
+                { key: 'platform', label: 'Platform' },
+                { key: 'rev', label: 'Rev', align: 'end' },
+                { key: 'share', label: 'Share', align: 'end' },
+                { key: 'rpm', label: 'RPM', align: 'end' },
+                { key: 'ctr', label: 'CTR', align: 'end' },
+                { key: 'viewability', label: 'Viewability', align: 'end' },
+              ]}
+              rows={formatRows.map((row) => ({
+                format: row.format ?? '—',
+                platform: row.platform ?? '—',
+                rev: money(row.estimatedEarnings, formatCurrency),
+                share: percentFromRatio(row.shareRatio),
+                rpm: money(row.impressionsRpm, formatCurrency),
+                ctr: percentFromRatio(row.impressionsCtr),
+                viewability: percentFromRatio(row.viewability),
+              }))}
+              emptyLabel="No ad format data reported for this window."
+            />
+          ) : null}
+        </div>
+      ) : null}
+
+      {formats && !formats.ok ? sectionFailure('Ad formats (7d)', formats.error) : null}
       {summary && !summary.ok ? sectionFailure('Summary', summary.error) : null}
       {daily && !daily.ok ? sectionFailure('Daily trend', daily.error) : null}
     </>
