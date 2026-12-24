@@ -1,0 +1,233 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cd-widget-'));
+process.env.DATA_DIR = dataDir;
+process.env.NODE_ENV = 'test';
+
+const { createApp } = await import('../src/app.js');
+const { runMigrations, saveSnapshot } = await import('../src/lib/db.js');
+
+runMigrations();
+
+const TEST_CONFIG = {
+  companyName: 'Acme Corp',
+  siteUrl: 'https://acme.example',
+  logoUrl: null,
+  timeZone: 'America/New_York',
+  theme: { accent: '#1a73e8' },
+  sources: {
+    ga4: { enabled: true, config: { propertyId: '123' } },
+    searchConsole: { enabled: true, config: { siteUrl: 'sc-domain:acme.example' } },
+    adsense: { enabled: true, config: { accountId: 'pub-123' } },
+    azure: { enabled: true, config: { subscriptionId: 'sub-1', resourceIds: ['/r/1'] } },
+    openrouter: { enabled: true, config: { hasManagementKey: true } },
+    simpleAnalytics: { enabled: false, config: {} },
+    cloudflare: { enabled: false, config: {} },
+  },
+};
+
+const app = createApp({ config: TEST_CONFIG, sessionSecret: 'test-secret' });
+
+const server = await new Promise((resolve) => {
+  const s = app.listen(0, '127.0.0.1', () => resolve(s));
+});
+const base = `http://127.0.0.1:${server.address().port}`;
+
+test.after(() => {
+  delete process.env.WIDGET_API_TOKEN;
+  server.close();
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+test('GET /api/widget/summary returns 503 when WIDGET_API_TOKEN is unset', async () => {
+  delete process.env.WIDGET_API_TOKEN;
+  const res = await fetch(`${base}/api/widget/summary`);
+  assert.equal(res.status, 503);
+  assert.equal((await res.json()).error, 'widget_not_configured');
+});
+
+test('GET /api/widget/summary rejects missing or wrong bearer tokens with 401', async () => {
+  process.env.WIDGET_API_TOKEN = 'super-secret-widget-token';
+
+  const noHeader = await fetch(`${base}/api/widget/summary`);
+  assert.equal(noHeader.status, 401);
+  assert.match(noHeader.headers.get('www-authenticate') || '', /Bearer/i);
+  assert.equal((await noHeader.json()).error, 'invalid_widget_token');
+
+  const wrongToken = await fetch(`${base}/api/widget/summary`, {
+    headers: { authorization: 'Bearer wrong-token' },
+  });
+  assert.equal(wrongToken.status, 401);
+  assert.equal((await wrongToken.json()).error, 'invalid_widget_token');
+});
+
+test('WIDGET_API_TOKEN does not grant access to OAuth-protected routes', async () => {
+  process.env.WIDGET_API_TOKEN = 'super-secret-widget-token';
+
+  const sourcesRes = await fetch(`${base}/api/sources/ga4`, {
+    headers: { authorization: 'Bearer super-secret-widget-token' },
+  });
+  assert.equal(sourcesRes.status, 401);
+  assert.equal((await sourcesRes.json()).error, 'authentication_required');
+
+  const adminRes = await fetch(`${base}/api/admin/env`, {
+    headers: { authorization: 'Bearer super-secret-widget-token' },
+  });
+  assert.equal(adminRes.status, 401);
+  assert.equal((await adminRes.json()).error, 'authentication_required');
+});
+
+test('GET /api/widget/summary returns headline stats, pace, and Net MTD from cached snapshots', async () => {
+  process.env.WIDGET_API_TOKEN = 'super-secret-widget-token';
+
+  const nowIso = '2026-12-24T15:00:00.000Z';
+  const yestIso = '2026-12-23T15:00:00.000Z';
+
+  // Store yesterday same-time snapshots
+  saveSnapshot(
+    null,
+    'ga4',
+    {
+      sections: {
+        daily: {
+          ok: true,
+          today: { totalUsers: 800, screenPageViews: 2000 },
+          yesterday: { totalUsers: 900, screenPageViews: 2200 },
+        },
+      },
+    },
+    { fetchedAt: yestIso },
+  );
+
+  saveSnapshot(
+    null,
+    'adsense',
+    {
+      sections: {
+        daily: {
+          ok: true,
+          currency: 'USD',
+          todayDate: '2026-12-23',
+          today: { estimatedEarnings: 10 },
+          yesterday: { estimatedEarnings: 15 },
+        },
+      },
+    },
+    { fetchedAt: yestIso },
+  );
+
+  // Store latest snapshots
+  saveSnapshot(
+    null,
+    'ga4',
+    {
+      sections: {
+        daily: {
+          ok: true,
+          today: { totalUsers: 1000, screenPageViews: 2500 },
+          yesterday: { totalUsers: 1000, screenPageViews: 3000 },
+          mtd: { totalUsers: 24500, screenPageViews: 61200 },
+        },
+      },
+    },
+    { fetchedAt: nowIso },
+  );
+
+  saveSnapshot(
+    null,
+    'searchConsole',
+    {
+      daily: {
+        todayDate: '2026-12-24',
+        today: { clicks: 420 },
+        yesterday: { clicks: 500 },
+      },
+      mtd: { clicks: 11800, ctr: 0.042, position: 8.4 },
+    },
+    { fetchedAt: nowIso },
+  );
+
+  saveSnapshot(
+    null,
+    'adsense',
+    {
+      sections: {
+        daily: {
+          ok: true,
+          currency: 'USD',
+          todayDate: '2026-12-24',
+          today: { estimatedEarnings: 12.5 },
+          yesterday: { estimatedEarnings: 20 },
+        },
+        mtd: {
+          ok: true,
+          currency: 'USD',
+          estimatedEarnings: 250,
+          startDate: '2026-12-01',
+          endDate: '2026-12-24',
+        },
+      },
+    },
+    { fetchedAt: nowIso },
+  );
+
+  saveSnapshot(
+    null,
+    'azure',
+    {
+      sections: {
+        cost: { ok: true, total: 35, currency: 'USD' },
+      },
+    },
+    { fetchedAt: nowIso },
+  );
+
+  saveSnapshot(
+    null,
+    'openrouter',
+    {
+      sections: {
+        key: { ok: true, usage: 15, usageMonthly: 15 },
+      },
+    },
+    { fetchedAt: nowIso },
+  );
+
+  const res = await fetch(`${base}/api/widget/summary`, {
+    headers: { authorization: 'Bearer super-secret-widget-token' },
+  });
+
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+
+  const body = await res.json();
+  assert.equal(body.companyName, 'Acme Corp');
+  assert.equal(body.accent, '#1a73e8');
+  assert.equal(body.updatedAt, nowIso);
+  assert.equal(body.items.length, 5);
+
+  const visitors = body.items.find((item) => item.key === 'visitors');
+  assert.equal(visitors.value, '1,000');
+  assert.equal(visitors.progress.text, '100%');
+  assert.equal(visitors.pace.direction, 'up');
+  assert.equal(visitors.pace.deltaText, '▲ 25%');
+  assert.equal(visitors.mtd.value, '24.5K');
+
+  const adRev = body.items.find((item) => item.key === 'adRevenue');
+  assert.equal(adRev.value, '$12.50');
+  assert.equal(adRev.pace.deltaText, '▲ 25%');
+  assert.equal(adRev.mtd.value, '$250.00');
+
+  const aiSpend = body.items.find((item) => item.key === 'aiSpend');
+  assert.equal(aiSpend.value, '$50.00');
+  assert.equal(aiSpend.hint, 'Azure + OpenRouter');
+  assert.equal(aiSpend.mtd.value, '+$200.00');
+  assert.equal(aiSpend.mtd.tone, 'good');
+
+  assert.equal(body.month.net.value, '+$200.00');
+  assert.equal(body.month.net.negative, false);
+});

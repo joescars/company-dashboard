@@ -73,6 +73,22 @@ All settings live in environment variables (documented in [`.env.example`](.env.
 
 ![Built-in Environment configuration page with inline setup guides](docs/screenshots/environment.png)
 
+## iPhone widget (Scriptable)
+
+You can display the dashboard's top headline stats (Visitors, Page views, Search clicks, Ad revenue, AI spend, pace vs. yesterday, and Net MTD) on your iPhone Home Screen using the free **Scriptable** app — without disabling Google OAuth on the dashboard.
+
+1. **Generate a read-only widget token** and add it to `.env` (or set `WIDGET_API_TOKEN` in `/admin`):
+   ```sh
+   openssl rand -hex 32
+   ```
+   ```env
+   WIDGET_API_TOKEN=<generated-token>
+   ```
+   `GET /api/widget/summary` is disabled (`503`) unless `WIDGET_API_TOKEN` is set, only reads from the local SQLite cache, and cannot access `/api/sources` or `/api/admin`.
+2. **Install [Scriptable](https://scriptable.app)** on your iPhone, create a new script, and paste [`scripts/iphone-widget.js`](scripts/iphone-widget.js).
+3. **Configure the script** by setting `DASHBOARD_URL` and `WIDGET_TOKEN` at the top of the file (or pass `https://your-dashboard|your-token` via the iOS Widget Parameter).
+4. **Add a Scriptable widget** (Small, Medium, or Large) to your Home Screen, long-press → **Edit Widget**, and select the script.
+
 ## Development
 
 Contributors can run and test locally; see [CONTRIBUTING.md](CONTRIBUTING.md). Multi-arch (`linux/amd64` + `linux/arm64`) images are built and published automatically to GHCR on release tags.

@@ -473,6 +473,14 @@ export const ENV_GROUPS = [
         example: 'cloudflare,ga4,searchConsole',
         live: false,
       },
+      {
+        name: 'WIDGET_API_TOKEN',
+        description:
+          'Optional read-only Bearer token that unlocks GET /api/widget/summary for iPhone widgets (e.g. Scriptable) without a Google OAuth browser session. Leave blank to keep the widget endpoint disabled.',
+        howToGet:
+          'Generate a random 64-character hex token in your terminal with: openssl rand -hex 32 — then paste the same token into scripts/iphone-widget.js in Scriptable.',
+        live: true,
+      },
     ],
   },
 ];

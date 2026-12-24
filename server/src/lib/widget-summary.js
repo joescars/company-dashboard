@@ -1,0 +1,509 @@
+/**
+ * Builds the compact headline summary consumed by mobile widgets (e.g. iOS
+ * Scriptable) from locally cached source snapshots.
+ *
+ * Mirrors the top unified strip in web/src/pages/Dashboard.tsx so the iPhone
+ * widget shows the exact same Visitors, Page views, Search clicks, Ad revenue,
+ * AI spend, same-time-yesterday pace, and Net MTD figures as the web UI —
+ * without ever triggering upstream API calls.
+ */
+
+import { localIsoDate } from './time.js';
+
+const DASH = '—';
+
+/** Sources whose snapshots feed the top headline summary. */
+export const SUMMARY_SOURCES = [
+  'ga4',
+  'simpleAnalytics',
+  'searchConsole',
+  'adsense',
+  'azure',
+  'openrouter',
+];
+
+export function buildWidgetSummary(config, snapshotsBySource, { now = new Date() } = {}) {
+  const timeZone = config?.timeZone ?? 'UTC';
+  const monthMtd = buildMonthMtd(snapshotsBySource, { now, timeZone });
+  const items = buildSummaryItems(snapshotsBySource, monthMtd);
+
+  const timestamps = Object.values(snapshotsBySource)
+    .map((entry) => entry?.fetchedAt)
+    .filter((value) => typeof value === 'string' && value.length > 0)
+    .sort();
+  const updatedAt = timestamps.at(-1) ?? null;
+
+  return {
+    companyName: config?.companyName ?? 'Company Dashboard',
+    siteUrl: config?.siteUrl ?? null,
+    accent: config?.theme?.accent ?? '#0b57d0',
+    timeZone,
+    updatedAt,
+    month: {
+      label: monthMtd.monthFullLabel,
+      shortLabel: monthMtd.mtdLabel,
+      dayOfMonth: monthMtd.dayOfMonth,
+      daysInMonth: monthMtd.daysInMonth,
+      pct: monthMtd.monthPct,
+      net: monthMtd.net ?? null,
+    },
+    items,
+  };
+}
+
+/* --------------------------- monthly rollup --------------------------- */
+
+function buildMonthMtd(snapshots, { now, timeZone }) {
+  const todayIso = localIsoDate(now, timeZone);
+  const [yearStr, monthStr, dayStr] = todayIso.split('-');
+  const year = Number(yearStr);
+  const monthIndex = Number(monthStr) - 1;
+  const dayOfMonth = Number(dayStr);
+  const daysInMonth = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
+  const monthPct = Math.max(1, Math.min(100, Math.round((dayOfMonth / daysInMonth) * 100)));
+  const monthStart = `${yearStr}-${monthStr}-01`;
+
+  const anchorDate = new Date(Date.UTC(year, monthIndex, dayOfMonth));
+  const monthShort = new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    timeZone: 'UTC',
+  }).format(anchorDate);
+  const monthFullLabel = new Intl.DateTimeFormat('en-US', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(anchorDate);
+  const mtdLabel = `${monthShort} MTD (${dayOfMonth}d)`;
+
+  let visitors;
+  let pageviews;
+  let clicks;
+  let adRevenueMtd;
+  let aiSpendMtd;
+
+  const ga4 = snapshots.ga4?.data;
+  const ga4Daily = ga4?.sections?.daily?.ok ? ga4.sections.daily : null;
+  const ga4Mtd = ga4Daily?.mtd ?? null;
+  const sa = snapshots.simpleAnalytics?.data;
+  const saDays = sa?.sections?.daily?.ok ? sa.sections.daily.days : null;
+
+  if (ga4Mtd) {
+    if (num(ga4Mtd.totalUsers) !== null) {
+      visitors = { label: mtdLabel, value: count(ga4Mtd.totalUsers) };
+    }
+    if (num(ga4Mtd.screenPageViews) !== null) {
+      pageviews = { label: mtdLabel, value: count(ga4Mtd.screenPageViews) };
+    }
+  } else if (Array.isArray(saDays) && saDays.length > 0) {
+    const mtdDays = saDays.filter((day) => typeof day.date === 'string' && day.date >= monthStart);
+    if (mtdDays.length > 0) {
+      const totalVisitors = mtdDays.reduce((sum, day) => sum + (num(day.visitors) ?? 0), 0);
+      const totalPageviews = mtdDays.reduce((sum, day) => sum + (num(day.pageviews) ?? 0), 0);
+      visitors = { label: mtdLabel, value: count(totalVisitors) };
+      pageviews = { label: mtdLabel, value: count(totalPageviews) };
+    }
+  }
+
+  const gsc = snapshots.searchConsole?.data;
+  if (gsc?.mtd && num(gsc.mtd.clicks) !== null) {
+    clicks = { label: mtdLabel, value: count(gsc.mtd.clicks) };
+  }
+
+  const ads = snapshots.adsense?.data;
+  const adsMtd = ads?.sections?.mtd?.ok ? ads.sections.mtd : null;
+  const adsDaily = ads?.sections?.daily?.ok ? ads.sections.daily : null;
+  const adsSummary = ads?.sections?.summary?.ok ? ads.sections.summary : null;
+  let adRevenueNum = null;
+  let adCurrency = null;
+
+  if (adsMtd && num(adsMtd.estimatedEarnings) !== null) {
+    adRevenueNum = num(adsMtd.estimatedEarnings);
+    adCurrency = adsMtd.currency ?? adsSummary?.currency ?? null;
+  } else if (adsDaily) {
+    const rows = (adsDaily.rows ?? adsDaily.days ?? []).filter(
+      (row) => typeof row.date === 'string' && row.date >= monthStart,
+    );
+    if (rows.length > 0) {
+      adRevenueNum = rows.reduce((sum, row) => sum + (num(row.estimatedEarnings) ?? 0), 0);
+      adCurrency = adsDaily.currency ?? adsSummary?.currency ?? null;
+    }
+  }
+
+  if (adRevenueNum !== null) {
+    adRevenueMtd = { label: mtdLabel, value: money(adRevenueNum, adCurrency) };
+  }
+
+  const azure = snapshots.azure?.data;
+  const azureCost = azure?.sections?.cost?.ok ? azure.sections.cost : null;
+  const or = snapshots.openrouter?.data;
+  const orKey = or?.sections?.key?.ok ? or.sections.key : null;
+  const orActivity = or?.sections?.activity?.ok ? or.sections.activity : null;
+
+  const azureTotal = azureCost ? num(azureCost.total) : null;
+  const orDailyRows = orActivity?.daily ?? orActivity?.points ?? null;
+  const orMtdFromActivity =
+    Array.isArray(orDailyRows) && orDailyRows.length > 0
+      ? orDailyRows
+          .filter((row) => typeof row.date === 'string' && row.date >= monthStart)
+          .reduce((sum, row) => sum + (num(row.usage) ?? 0), 0)
+      : null;
+  const orTotal = orMtdFromActivity ?? num(orKey?.usageMonthly);
+  const aiSpendNum =
+    azureTotal !== null || orTotal !== null ? (azureTotal ?? 0) + (orTotal ?? 0) : null;
+  const spendCurrency = azureCost?.currency ?? adCurrency ?? 'USD';
+
+  let net;
+  if (adRevenueNum !== null && aiSpendNum !== null) {
+    const netValue = adRevenueNum - aiSpendNum;
+    const currency = adCurrency ?? spendCurrency;
+    const formattedNet = `${netValue >= 0 ? '+' : ''}${money(netValue, currency)}`;
+    const revStr = money(adRevenueNum, currency);
+    const aiStr = money(aiSpendNum, currency);
+    net = {
+      value: formattedNet,
+      breakdown: `Ad rev ${revStr} − AI ${aiStr}`,
+      negative: netValue < 0,
+    };
+    aiSpendMtd = {
+      label: 'Net MTD (rev − AI)',
+      value: formattedNet,
+      tone: netValue >= 0 ? 'good' : 'bad',
+    };
+  } else if (aiSpendNum !== null) {
+    aiSpendMtd = {
+      label: mtdLabel,
+      value: money(aiSpendNum, spendCurrency),
+    };
+  }
+
+  return {
+    monthFullLabel,
+    mtdLabel,
+    dayOfMonth,
+    daysInMonth,
+    monthPct,
+    visitors,
+    pageviews,
+    clicks,
+    adRevenue: adRevenueMtd,
+    aiSpend: aiSpendMtd,
+    net,
+  };
+}
+
+/* ------------------------------ headline ------------------------------ */
+
+function buildSummaryItems(snapshots, monthMtd) {
+  const items = [];
+
+  const ga4 = snapshots.ga4?.data;
+  const ga4Prev = snapshots.ga4?.sameTimeYesterday;
+  const ga4PrevPayload = ga4Prev?.payload;
+  const sa = snapshots.simpleAnalytics?.data;
+
+  if (ga4?.sections?.daily?.ok) {
+    const prevDaily = ga4PrevPayload?.sections?.daily?.ok ? ga4PrevPayload.sections.daily : null;
+    items.push({
+      key: 'visitors',
+      label: 'Visitors',
+      fullLabel: 'Visitors today',
+      value: count(ga4.sections.daily.today.totalUsers),
+      hint: prevDaily
+        ? `${count(ga4.sections.daily.yesterday.totalUsers)} full yesterday`
+        : `Yesterday: ${count(ga4.sections.daily.yesterday.totalUsers)}`,
+      progress: progressOf(
+        ga4.sections.daily.today.totalUsers,
+        ga4.sections.daily.yesterday.totalUsers,
+      ),
+      pace: paceOf(
+        ga4.sections.daily.today.totalUsers,
+        prevDaily?.today?.totalUsers,
+        ga4.sections.daily.yesterday.totalUsers,
+        count,
+      ),
+      mtd: monthMtd.visitors ?? null,
+    });
+    items.push({
+      key: 'pageviews',
+      label: 'Page views',
+      fullLabel: 'Page views today',
+      value: count(ga4.sections.daily.today.screenPageViews),
+      hint: prevDaily
+        ? `${count(ga4.sections.daily.yesterday.screenPageViews)} full yesterday`
+        : `Yesterday: ${count(ga4.sections.daily.yesterday.screenPageViews)}`,
+      progress: progressOf(
+        ga4.sections.daily.today.screenPageViews,
+        ga4.sections.daily.yesterday.screenPageViews,
+      ),
+      pace: paceOf(
+        ga4.sections.daily.today.screenPageViews,
+        prevDaily?.today?.screenPageViews,
+        ga4.sections.daily.yesterday.screenPageViews,
+        count,
+      ),
+      mtd: monthMtd.pageviews ?? null,
+    });
+  } else if (ga4?.sections?.totals?.ok) {
+    items.push({
+      key: 'visitors',
+      label: 'Sessions',
+      fullLabel: 'Sessions',
+      value: count(ga4.sections.totals.sessions),
+      hint: ga4.period ? periodSpan(ga4.period) : 'Google Analytics 4',
+      progress: null,
+      pace: null,
+      mtd: null,
+    });
+  } else if (sa?.sections?.summary?.ok) {
+    items.push({
+      key: 'visitors',
+      label: 'Visitors',
+      fullLabel: 'Visitors',
+      value: count(sa.sections.summary.visitors),
+      hint: sa.period ? periodSpan(sa.period) : 'Simple Analytics',
+      progress: null,
+      pace: null,
+      mtd: monthMtd.visitors ?? null,
+    });
+  }
+
+  const gsc = snapshots.searchConsole?.data;
+  const gscPrev = snapshots.searchConsole?.sameTimeYesterday;
+  const gscPrevPayload = gscPrev?.payload;
+  if (gsc?.daily?.today || gsc?.daily?.yesterday) {
+    const todayClicks = gsc.daily.today ? count(gsc.daily.today.clicks) : 'Pending';
+    const yesterdayClicks = gsc.daily.yesterday ? count(gsc.daily.yesterday.clicks) : 'Pending';
+    const prevTodayClicks =
+      gscPrevPayload?.daily?.today && gscPrevPayload.daily.todayDate !== gsc.daily.todayDate
+        ? gscPrevPayload.daily.today.clicks
+        : null;
+    const pace = paceOf(
+      gsc.daily.today?.clicks,
+      prevTodayClicks,
+      gsc.daily.yesterday?.clicks,
+      count,
+    );
+    items.push({
+      key: 'clicks',
+      label: 'Clicks',
+      fullLabel: 'Search clicks today',
+      value: todayClicks,
+      hint: pace ? `${yesterdayClicks} full yesterday` : `Yesterday: ${yesterdayClicks}`,
+      progress: progressOf(gsc.daily.today?.clicks, gsc.daily.yesterday?.clicks),
+      pace,
+      mtd: monthMtd.clicks ?? null,
+    });
+  } else if (gsc?.daily?.latest) {
+    items.push({
+      key: 'clicks',
+      label: 'Clicks',
+      fullLabel: `Search clicks (${shortDate(gsc.daily.latest.date)})`,
+      value: count(gsc.daily.latest.clicks),
+      hint: gsc.daily.previous
+        ? `Prior day: ${count(gsc.daily.previous.clicks)}`
+        : 'Latest available (GSC lag)',
+      progress: progressOf(gsc.daily.latest.clicks, gsc.daily.previous?.clicks),
+      pace: null,
+      mtd: monthMtd.clicks ?? null,
+    });
+  } else if (gsc?.totals) {
+    items.push({
+      key: 'clicks',
+      label: 'Clicks',
+      fullLabel: 'Search clicks',
+      value: count(gsc.totals.clicks),
+      hint: `CTR ${percentFromRatio(gsc.totals.ctr)} · pos ${position(gsc.totals.position)}`,
+      progress: null,
+      pace: null,
+      mtd: monthMtd.clicks ?? null,
+    });
+  }
+
+  const ads = snapshots.adsense?.data;
+  const adsPrev = snapshots.adsense?.sameTimeYesterday;
+  const adsPrevPayload = adsPrev?.payload;
+  const adsDaily = ads?.sections?.daily;
+  const adsSummary = ads?.sections?.summary;
+  if (adsDaily?.ok && (adsDaily.today || adsDaily.yesterday)) {
+    const currency = adsDaily.currency ?? (adsSummary?.ok ? adsSummary.currency : null);
+    const prevAdsDaily = adsPrevPayload?.sections?.daily;
+    const prevSameDayEarnings =
+      prevAdsDaily?.ok &&
+      (prevAdsDaily.today || prevAdsDaily.yesterday) &&
+      (!adsDaily.todayDate || prevAdsDaily.todayDate !== adsDaily.todayDate)
+        ? (prevAdsDaily.today?.estimatedEarnings ?? 0)
+        : null;
+    const fmtMoney = (value) => money(value, currency);
+    const fullYesterdayFormatted = adsDaily.yesterday
+      ? money(adsDaily.yesterday.estimatedEarnings, currency)
+      : money(0, currency);
+    const pace = paceOf(
+      adsDaily.today?.estimatedEarnings ?? 0,
+      prevSameDayEarnings,
+      adsDaily.yesterday?.estimatedEarnings,
+      fmtMoney,
+    );
+    items.push({
+      key: 'adRevenue',
+      label: 'Ad rev',
+      fullLabel: 'Ad revenue today',
+      value: adsDaily.today ? money(adsDaily.today.estimatedEarnings, currency) : money(0, currency),
+      hint: pace ? `${fullYesterdayFormatted} full yesterday` : `Yesterday: ${fullYesterdayFormatted}`,
+      progress: progressOf(
+        adsDaily.today?.estimatedEarnings ?? 0,
+        adsDaily.yesterday?.estimatedEarnings,
+      ),
+      pace,
+      mtd: monthMtd.adRevenue ?? null,
+    });
+  } else if (adsSummary?.ok && adsSummary.estimatedEarnings !== undefined) {
+    items.push({
+      key: 'adRevenue',
+      label: 'Ad rev',
+      fullLabel: 'Ad revenue',
+      value: money(adsSummary.estimatedEarnings, adsSummary.currency),
+      hint:
+        adsSummary.rpm === undefined
+          ? 'Estimated earnings'
+          : `RPM ${money(adsSummary.rpm, adsSummary.currency)}`,
+      progress: null,
+      pace: null,
+      mtd: monthMtd.adRevenue ?? null,
+    });
+  }
+
+  const azure = snapshots.azure?.data;
+  const azureCost = azure?.sections?.cost;
+  const or = snapshots.openrouter?.data;
+  const orKey = or?.sections?.key;
+  const azureTotal = azureCost?.ok ? num(azureCost.total) : null;
+  const orTotal = orKey?.ok ? num(orKey.usage) : null;
+  if (azureTotal !== null || orTotal !== null) {
+    const total = (azureTotal ?? 0) + (orTotal ?? 0);
+    const parts = [
+      azureTotal !== null ? 'Azure' : null,
+      orTotal !== null ? 'OpenRouter' : null,
+    ].filter(Boolean);
+    const currency = azureCost?.ok ? azureCost.currency : null;
+    items.push({
+      key: 'aiSpend',
+      label: 'AI spend',
+      fullLabel: 'AI spend',
+      value: money(total, currency ?? 'USD'),
+      hint: parts.join(' + '),
+      progress: null,
+      pace: null,
+      mtd: monthMtd.aiSpend ?? null,
+    });
+  }
+
+  return items;
+}
+
+/* ----------------------------- formatters ----------------------------- */
+
+function num(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function trim(value, digits = 1) {
+  const rounded = Number(value.toFixed(digits));
+  return rounded.toLocaleString('en-US', { maximumFractionDigits: digits });
+}
+
+function count(value) {
+  const n = num(value);
+  if (n === null) return DASH;
+  const abs = Math.abs(n);
+  if (abs >= 1_000_000) return `${trim(n / 1_000_000)}M`;
+  if (abs >= 10_000) return `${trim(n / 1_000)}K`;
+  return n.toLocaleString('en-US', { maximumFractionDigits: 0 });
+}
+
+function money(value, currency) {
+  const n = num(value);
+  if (n === null) return DASH;
+  if (!currency) return n.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  try {
+    return n.toLocaleString('en-US', {
+      style: 'currency',
+      currency,
+      maximumFractionDigits: 2,
+    });
+  } catch {
+    return `${n.toFixed(2)} ${currency}`;
+  }
+}
+
+function percentFromRatio(value, digits = 1) {
+  const n = num(value);
+  if (n === null) return DASH;
+  return `${trim(n * 100, digits)}%`;
+}
+
+function position(value) {
+  const n = num(value);
+  if (n === null) return DASH;
+  return n.toFixed(1);
+}
+
+function shortDate(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
+
+function periodSpan(period) {
+  const start = period?.startDate ? shortDate(period.startDate) : null;
+  const end = period?.endDate ? shortDate(period.endDate) : null;
+  if (start && end) return `${start} – ${end}`;
+  return start ?? end ?? '';
+}
+
+function progressOf(current, previous) {
+  const cur = num(current);
+  const prev = num(previous);
+  if (cur === null || prev === null || prev <= 0) return null;
+  const ratio = Math.max(0, cur / prev);
+  const pct = Math.round(ratio * 100);
+  return { ratio: Number(ratio.toFixed(4)), pct, text: `${pct}%` };
+}
+
+function paceOf(current, sameTimeYesterday, fullYesterday, formatValue) {
+  const cur = num(current);
+  const prev = num(sameTimeYesterday);
+  if (cur === null || prev === null) return null;
+
+  let direction = 'flat';
+  let deltaText = '0%';
+  if (prev > 0) {
+    const pct = Math.round(((cur - prev) / prev) * 100);
+    if (pct > 0) {
+      direction = 'up';
+      deltaText = `▲ ${pct}%`;
+    } else if (pct < 0) {
+      direction = 'down';
+      deltaText = `▼ ${Math.abs(pct)}%`;
+    }
+  } else if (cur > 0) {
+    direction = 'up';
+    deltaText = `▲ +${formatValue(cur)}`;
+  }
+
+  const full = num(fullYesterday);
+  const markerRatio =
+    full !== null && full > 0 ? Number(Math.max(0, Math.min(1, prev / full)).toFixed(4)) : null;
+
+  return {
+    yesterdayValue: formatValue(prev),
+    deltaText,
+    direction,
+    markerRatio,
+  };
+}
