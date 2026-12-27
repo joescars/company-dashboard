@@ -6,8 +6,8 @@
  * Company Dashboard — iPhone Home Screen Widget (Scriptable)
  *
  * Displays the same headline stats shown at the top of your Company Dashboard:
- *   - Visitors, Page views, Search clicks, Ad revenue, and AI spend
- *   - Today vs. yesterday progress rings & same-time-yesterday pace deltas
+ *   - Visitors, Page views, Search clicks, and Ad revenue
+ *   - Today's headline totals with bold same-time-yesterday pace trend pills
  *   - Month-to-date totals and Net MTD (Ad revenue − AI spend)
  *
  * Setup:
@@ -149,11 +149,9 @@ function makePalette(accentHex) {
     accent,
     good: Color.dynamic(new Color('#137333'), new Color('#5bb974')),
     bad: Color.dynamic(new Color('#c5221f'), new Color('#f28b82')),
-    // Translucent neutral slate works cleanly on both light and dark card
-    // surfaces inside DrawContext (where Color.dynamic doesn't resolve).
-    drawTrack: new Color('#8a94a6', 0.28),
-    drawGood: new Color('#34a853'),
-    drawTick: new Color('#8a94a6', 0.95),
+    goodBg: Color.dynamic(new Color('#137333', 0.14), new Color('#34a853', 0.22)),
+    badBg: Color.dynamic(new Color('#c5221f', 0.14), new Color('#ea4335', 0.22)),
+    neutralBg: Color.dynamic(new Color('#5e6675', 0.12), new Color('#9aa3b2', 0.18)),
   };
 }
 
@@ -302,42 +300,40 @@ function renderMedium(w, data, palette, fromCache) {
 
     for (const item of rows[r]) {
       const card = rowStack.addStack();
-      card.layoutHorizontally();
-      card.centerAlignContent();
+      card.layoutVertically();
       card.backgroundColor = palette.cardBg;
       card.cornerRadius = 12;
-      card.setPadding(7, 10, 7, 10);
+      card.setPadding(8, 11, 8, 11);
 
-      if (item.progress) {
-        addProgressRing(card, item, { size: 36, strokeWidth: 3.5, palette });
-        card.addSpacer(8);
-      }
-
-      const col = card.addStack();
-      col.layoutVertically();
-
-      const lbl = col.addText(item.label);
+      const lbl = card.addText(item.label);
       lbl.font = Font.mediumSystemFont(10.5);
       lbl.textColor = palette.muted;
       lbl.lineLimit = 1;
 
-      const valRow = col.addStack();
+      card.addSpacer(2);
+
+      const valRow = card.addStack();
+      valRow.layoutHorizontally();
       valRow.centerAlignContent();
+
       const val = valRow.addText(item.value);
-      val.font = Font.boldSystemFont(18);
+      val.font = Font.boldSystemFont(21);
       val.textColor = palette.text;
       val.lineLimit = 1;
-      val.minimumScaleFactor = 0.7;
+      val.minimumScaleFactor = 0.65;
+
+      valRow.addSpacer(6);
+      valRow.addSpacer();
 
       if (item.pace) {
-        valRow.addSpacer(4);
-        const pace = valRow.addText(compactDelta(item.pace.deltaText));
-        pace.font = Font.semiboldSystemFont(10);
-        pace.textColor = paceColor(item.pace.direction, palette);
-        pace.lineLimit = 1;
+        addTrendPill(valRow, item.pace, {
+          fontSize: 11.5,
+          padV: 3,
+          padH: 6,
+          radius: 6,
+          palette,
+        });
       }
-
-      card.addSpacer();
     }
 
     if (r < rows.length - 1) w.addSpacer(7);
@@ -414,36 +410,22 @@ function renderLarge(w, data, palette, fromCache) {
     row.layoutHorizontally();
     row.centerAlignContent();
     row.backgroundColor = palette.cardBg;
-    row.cornerRadius = 10;
-    row.setPadding(7, 10, 7, 10);
-
-    if (item.progress) {
-      addProgressRing(row, item, { size: 38, strokeWidth: 4, palette });
-      row.addSpacer(10);
-    }
+    row.cornerRadius = 12;
+    row.setPadding(8, 12, 8, 12);
 
     const left = row.addStack();
     left.layoutVertically();
 
     const lbl = left.addText(item.fullLabel || item.label);
-    lbl.font = Font.mediumSystemFont(11);
+    lbl.font = Font.mediumSystemFont(10.5);
     lbl.textColor = palette.muted;
     lbl.lineLimit = 1;
 
-    const valRow = left.addStack();
-    valRow.centerAlignContent();
-    const val = valRow.addText(item.value);
-    val.font = Font.boldSystemFont(16);
+    const val = left.addText(item.value);
+    val.font = Font.boldSystemFont(24);
     val.textColor = palette.text;
     val.lineLimit = 1;
-
-    if (item.pace) {
-      valRow.addSpacer(6);
-      const pace = valRow.addText(item.pace.deltaText);
-      pace.font = Font.semiboldSystemFont(10);
-      pace.textColor = paceColor(item.pace.direction, palette);
-      pace.lineLimit = 1;
-    }
+    val.minimumScaleFactor = 0.7;
 
     const subText = item.pace
       ? `${item.pace.yesterdayValue} same time · ${String(item.hint || '').replace(' full yesterday', ' yest.')}`
@@ -456,30 +438,44 @@ function renderLarge(w, data, palette, fromCache) {
       hint.minimumScaleFactor = 0.85;
     }
 
+    row.addSpacer(8);
     row.addSpacer();
 
-    if (item.mtd) {
+    if (item.pace || item.mtd) {
       const right = row.addStack();
       right.layoutVertically();
-      const mtdVal = right.addText(item.mtd.value);
-      mtdVal.font = Font.boldSystemFont(12);
-      mtdVal.rightAlignText();
-      mtdVal.textColor =
-        item.mtd.tone === 'good'
-          ? palette.good
-          : item.mtd.tone === 'bad'
-            ? palette.bad
-            : palette.text;
-      mtdVal.lineLimit = 1;
 
-      const mtdLbl = right.addText(item.mtd.label);
-      mtdLbl.font = Font.systemFont(9);
-      mtdLbl.rightAlignText();
-      mtdLbl.textColor = palette.muted;
-      mtdLbl.lineLimit = 1;
+      if (item.pace) {
+        const pillRow = right.addStack();
+        pillRow.layoutHorizontally();
+        pillRow.addSpacer();
+        addTrendPill(pillRow, item.pace, {
+          fontSize: 15,
+          padV: 5,
+          padH: 9,
+          radius: 8,
+          palette,
+        });
+      }
+
+      if (item.mtd) {
+        if (item.pace) right.addSpacer(5);
+        const mtdRow = right.addStack();
+        mtdRow.layoutHorizontally();
+        mtdRow.addSpacer();
+        const mtdVal = mtdRow.addText(`${item.mtd.value} MTD`);
+        mtdVal.font = Font.semiboldSystemFont(10);
+        mtdVal.textColor =
+          item.mtd.tone === 'good'
+            ? palette.good
+            : item.mtd.tone === 'bad'
+              ? palette.bad
+              : palette.muted;
+        mtdVal.lineLimit = 1;
+      }
     }
 
-    if (i < items.length - 1) w.addSpacer(6);
+    if (i < items.length - 1) w.addSpacer(7);
   }
 
   w.addSpacer();
@@ -519,87 +515,59 @@ function buildErrorWidget(message, baseUrl) {
   return w;
 }
 
-/* ----------------------------- ring drawing ---------------------------- */
+/* ----------------------------- trend pills ----------------------------- */
 
-function addProgressRing(parent, item, { size, strokeWidth, palette }) {
-  const ringImg = drawProgressRing(item.progress.ratio, {
-    size,
-    strokeWidth,
-    markerRatio: item.pace ? item.pace.markerRatio : null,
-    palette,
-  });
+function addTrendPill(parent, pace, { fontSize, padV, padH, radius, palette }) {
+  const dir = pace.direction;
+  const fg = paceColor(dir, palette);
+  const bg =
+    dir === 'up'
+      ? palette.goodBg
+      : dir === 'down'
+        ? palette.badBg
+        : palette.neutralBg;
 
-  // Render the % label as a native Text node inside a fixed-size stack backed
-  // by the ring image so iOS resolves Color.dynamic() cleanly in Dark Mode.
-  const box = parent.addStack();
-  box.size = new Size(size, size);
-  box.backgroundImage = ringImg;
-  box.centerAlignContent();
-  box.addSpacer();
+  const pill = parent.addStack();
+  pill.layoutHorizontally();
+  pill.centerAlignContent();
+  pill.backgroundColor = bg;
+  pill.cornerRadius = radius;
+  pill.setPadding(padV, padH, padV, padH);
 
-  const label = box.addText(String(item.progress.text || ''));
-  label.font = Font.boldSystemFont(size >= 38 ? 9.5 : 8.5);
-  label.textColor = palette.text;
-  label.centerAlignText();
-  label.lineLimit = 1;
-  label.minimumScaleFactor = 0.7;
-
-  box.addSpacer();
-}
-
-function drawProgressRing(ratio, { size, strokeWidth, markerRatio, palette }) {
-  const ctx = new DrawContext();
-  ctx.size = new Size(size, size);
-  ctx.opaque = false;
-  ctx.respectScreenScale = true;
-
-  const cx = size / 2;
-  const cy = size / 2;
-  const radius = size / 2 - strokeWidth - 1;
-  const clamped = Math.max(0, Math.min(1, Number(ratio) || 0));
-  const beat = Number(ratio) >= 1;
-
-  // Track circle
-  ctx.setStrokeColor(palette.drawTrack);
-  ctx.setLineWidth(strokeWidth);
-  ctx.strokeEllipse(new Rect(cx - radius, cy - radius, radius * 2, radius * 2));
-
-  // Progress arc (sampled polyline for crisp cross-iOS rendering)
-  if (clamped > 0) {
-    const steps = Math.max(8, Math.round(clamped * 64));
-    const startAngle = -Math.PI / 2;
-    const endAngle = startAngle + clamped * Math.PI * 2;
-    const path = new Path();
-    for (let i = 0; i <= steps; i++) {
-      const angle = startAngle + ((endAngle - startAngle) * i) / steps;
-      const x = cx + radius * Math.cos(angle);
-      const y = cy + radius * Math.sin(angle);
-      if (i === 0) path.move(new Point(x, y));
-      else path.addLine(new Point(x, y));
+  if (dir === 'up' || dir === 'down') {
+    const iconSize = Math.max(9, fontSize - 2);
+    const sym =
+      typeof SFSymbol !== 'undefined'
+        ? SFSymbol.named(dir === 'up' ? 'arrow.up' : 'arrow.down')
+        : null;
+    if (sym) {
+      sym.applyFont(Font.boldSystemFont(iconSize));
+      const icon = pill.addImage(sym.image);
+      icon.imageSize = new Size(iconSize, iconSize);
+      icon.tintColor = fg;
+      icon.resizable = false;
+    } else {
+      const arrow = pill.addText(dir === 'up' ? '↑' : '↓');
+      arrow.font = Font.boldSystemFont(fontSize);
+      arrow.textColor = fg;
     }
-    ctx.addPath(path);
-    ctx.setStrokeColor(beat ? palette.drawGood : palette.accent);
-    ctx.setLineWidth(strokeWidth);
-    ctx.strokePath();
+    pill.addSpacer(3);
   }
 
-  // Same-time-yesterday tick mark
-  if (typeof markerRatio === 'number' && Number.isFinite(markerRatio)) {
-    const m = Math.max(0, Math.min(1, markerRatio));
-    const angle = -Math.PI / 2 + m * Math.PI * 2;
-    const tick = new Path();
-    tick.move(new Point(cx + (radius - 2.5) * Math.cos(angle), cy + (radius - 2.5) * Math.sin(angle)));
-    tick.addLine(new Point(cx + (radius + 2.5) * Math.cos(angle), cy + (radius + 2.5) * Math.sin(angle)));
-    ctx.addPath(tick);
-    ctx.setStrokeColor(palette.drawTick);
-    ctx.setLineWidth(1.6);
-    ctx.strokePath();
-  }
-
-  return ctx.getImage();
+  const pct = pill.addText(deltaPercentText(pace.deltaText));
+  pct.font = Font.boldSystemFont(fontSize);
+  pct.textColor = fg;
+  pct.lineLimit = 1;
+  pct.minimumScaleFactor = 0.8;
 }
 
 /* ------------------------------- helpers ------------------------------- */
+
+function deltaPercentText(deltaText) {
+  return String(deltaText || '')
+    .replace(/^[▲▼↑↓+\-\s]+/, '')
+    .trim();
+}
 
 function visibleItems(data) {
   return (data.items || []).filter((item) => item.key !== 'aiSpend');
