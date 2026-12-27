@@ -583,55 +583,53 @@ export function Dashboard({
           </div>
 
           <div className="unified-strip__daily">
-            {summaryItems.map((item) => (
-              <div className="unified-strip__cell" key={item.key}>
-                <div className="unified-strip__today">
-                  {item.progress ? (
-                    <ProgressRing
-                      ratio={item.progress.ratio}
-                      label={`${item.fullLabel}: ${item.progress.text}`}
-                      text={item.progress.text}
-                      markerRatio={item.pace?.markerRatio ?? undefined}
-                      markerTitle={item.pace?.tooltip ?? undefined}
-                    />
-                  ) : null}
-                  <div className="summary-strip__body">
-                    <span className="summary-strip__label">{item.fullLabel}</span>
-                    <div className="summary-strip__value-row">
+            {summaryItems.map((item) => {
+              const compactHint = item.pace
+                ? `${item.pace.yesterdayValue} ${baselineShortLabel}${
+                    item.hint ? ` · ${item.hint.replace(' full yesterday', ' yest.')}` : ''
+                  }`
+                : item.hint;
+              const shortMtdLabel = item.mtd
+                ? item.mtd.label.replace(/\s*\(\d+d\)$/, '')
+                : null;
+              return (
+                <div className="unified-strip__cell" key={item.key}>
+                  <div className="unified-strip__today">
+                    {item.pace ? (
+                      <PaceCookieBadge
+                        direction={item.pace.direction}
+                        deltaText={item.pace.deltaText}
+                        label={`${item.fullLabel}: ${item.pace.deltaText}`}
+                        tooltip={item.pace.tooltip ?? undefined}
+                      />
+                    ) : null}
+                    <div className="summary-strip__body">
+                      <span className="summary-strip__label">{item.fullLabel}</span>
                       <span className="summary-strip__value">{item.value}</span>
-                      {item.pace ? (
+                      {compactHint ? (
                         <span
-                          className="pace-pill"
-                          data-direction={item.pace.direction}
-                          title={item.pace.tooltip ?? undefined}
+                          className="summary-strip__hint"
+                          title={item.pace?.tooltip ?? undefined}
                         >
-                          {item.pace.deltaText}
+                          {compactHint}
                         </span>
                       ) : null}
                     </div>
-                    {item.pace ? (
-                      <>
-                        <span className="summary-strip__hint" title={item.pace.tooltip ?? undefined}>
-                          {item.pace.yesterdayValue} {baselineShortLabel}
+                    {item.mtd ? (
+                      <div
+                        className="unified-strip__mtd-col"
+                        title={item.mtd.tooltip ?? item.mtd.label}
+                      >
+                        <span className="unified-strip__mtd-val" data-tone={item.mtd.tone}>
+                          {item.mtd.value}
                         </span>
-                        <span className="summary-strip__subhint">{item.hint}</span>
-                      </>
-                    ) : (
-                      <span className="summary-strip__hint">{item.hint}</span>
-                    )}
+                        <span className="unified-strip__mtd-label">{shortMtdLabel}</span>
+                      </div>
+                    ) : null}
                   </div>
                 </div>
-
-                {item.mtd ? (
-                  <div className="unified-strip__mtd" title={item.mtd.tooltip ?? undefined}>
-                    <span className="unified-strip__mtd-label">{item.mtd.label}</span>
-                    <span className="unified-strip__mtd-val" data-tone={item.mtd.tone}>
-                      {item.mtd.value}
-                    </span>
-                  </div>
-                ) : null}
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           <div className="unified-strip__footer">
@@ -747,72 +745,82 @@ export function Dashboard({
   );
 }
 
-/* ---------------------------- progress ring --------------------------- */
+/* ---------------------- M3 Expressive pace badge ---------------------- */
 
-function ProgressRing({
-  ratio,
-  text,
+const COOKIE_BADGE_PATH = (() => {
+  const cx = 32;
+  const cy = 32;
+  const radius = 28.5;
+  const amp = 2.8;
+  const lobes = 10;
+  const steps = 120;
+  const parts: string[] = [];
+  for (let i = 0; i < steps; i++) {
+    const a = (2 * Math.PI * i) / steps;
+    const r = radius + amp * Math.cos(lobes * a);
+    const x = (cx + r * Math.cos(a)).toFixed(2);
+    const y = (cy + r * Math.sin(a)).toFixed(2);
+    parts.push(`${i === 0 ? 'M' : 'L'}${x} ${y}`);
+  }
+  return `${parts.join(' ')} Z`;
+})();
+
+function PaceCookieBadge({
+  direction,
+  deltaText,
   label,
-  markerRatio,
-  markerTitle,
+  tooltip,
 }: {
-  ratio: number;
-  text: string;
+  direction: 'up' | 'down' | 'flat';
+  deltaText: string;
   label: string;
-  markerRatio?: number;
-  markerTitle?: string;
+  tooltip?: string;
 }) {
-  const radius = 26;
-  const circumference = 2 * Math.PI * radius;
-  const clamped = Math.min(1, Math.max(0, ratio));
-  const offset = circumference * (1 - clamped);
-  const beat = ratio >= 1;
-  const markerDeg =
-    markerRatio !== undefined ? Math.min(1, Math.max(0, markerRatio)) * 360 : null;
+  const pct = deltaText.replace(/^[▲▼↑↓+\-\s]+/, '').trim() || deltaText;
 
   return (
     <div
-      className="progress-ring"
-      data-beat={beat ? 'true' : undefined}
-      role="progressbar"
+      className="pace-cookie"
+      data-direction={direction}
+      role="img"
       aria-label={label}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={Math.round(ratio * 100)}
-      title={markerTitle}
+      title={tooltip}
     >
-      <svg className="progress-ring__svg" viewBox="0 0 64 64" width={64} height={64} aria-hidden="true">
-        <circle className="progress-ring__track" cx={32} cy={32} r={radius} />
-        {clamped > 0 ? (
-          <circle
-            className="progress-ring__fill"
-            cx={32}
-            cy={32}
-            r={radius}
-            strokeDasharray={circumference}
-            strokeDashoffset={offset}
-          />
-        ) : null}
-        {markerDeg !== null ? (
-          <g transform={`rotate(${markerDeg} 32 32)`}>
-            <line
-              className="progress-ring__tick-halo"
-              x1={32 + radius - 4.5}
-              y1={32}
-              x2={32 + radius + 4.5}
-              y2={32}
-            />
-            <line
-              className="progress-ring__tick"
-              x1={32 + radius - 4}
-              y1={32}
-              x2={32 + radius + 4}
-              y2={32}
-            />
-          </g>
-        ) : null}
+      <svg className="pace-cookie__bg" viewBox="0 0 64 64" width={64} height={64} aria-hidden="true">
+        <path className="pace-cookie__shape" d={COOKIE_BADGE_PATH} />
       </svg>
-      <span className="progress-ring__text">{text}</span>
+      <div className="pace-cookie__content">
+        {direction === 'up' || direction === 'down' ? (
+          <svg
+            className="pace-cookie__arrow"
+            viewBox="0 0 16 16"
+            width={13}
+            height={13}
+            aria-hidden="true"
+          >
+            {direction === 'up' ? (
+              <path
+                d="M8 13V3M3.5 7.5L8 3l4.5 4.5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            ) : (
+              <path
+                d="M8 3v10M3.5 8.5L8 13l4.5-4.5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            )}
+          </svg>
+        ) : null}
+        <span className="pace-cookie__pct">{pct}</span>
+      </div>
     </div>
   );
 }
