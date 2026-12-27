@@ -412,7 +412,10 @@ export function Dashboard({
     }
   };
 
-  const summaryItems = summaryData?.items ?? [];
+  const summaryItems = useMemo(
+    () => (summaryData?.items ?? []).filter((item) => item.key !== 'aiSpend'),
+    [summaryData],
+  );
   const monthSummary = summaryData?.month ?? null;
   const projectedSummary = useMemo(() => {
     const projected = monthSummary?.projected;
