@@ -34,8 +34,8 @@ const IN_APP_PREVIEW_SIZE = 'medium';
 
 // ---------------------------------------------------------------------------
 
-const { baseUrl, token } = resolveCredentials();
-const widgetFamily = config.widgetFamily || IN_APP_PREVIEW_SIZE;
+const { baseUrl, token, inAppPreviewSize } = resolveCredentials();
+const widgetFamily = config.widgetFamily || inAppPreviewSize || IN_APP_PREVIEW_SIZE;
 
 const { data, fromCache, error } = await loadSummary(baseUrl, token);
 const widget = data
@@ -56,17 +56,27 @@ Script.complete();
 /* ----------------------------- credentials ----------------------------- */
 
 function resolveCredentials() {
+  const override = globalThis.__WIDGET_OVERRIDE__;
+  if (override && typeof override === 'object') {
+    return {
+      baseUrl: stripTrailingSlash(override.baseUrl || DASHBOARD_URL),
+      token: override.token || WIDGET_TOKEN,
+      inAppPreviewSize: override.inAppPreviewSize || null,
+    };
+  }
   const param = (args.widgetParameter || '').trim();
   if (param.includes('|')) {
     const [paramUrl, paramToken] = param.split('|').map((s) => s.trim());
     return {
       baseUrl: stripTrailingSlash(paramUrl || DASHBOARD_URL),
       token: paramToken || WIDGET_TOKEN,
+      inAppPreviewSize: null,
     };
   }
   return {
     baseUrl: stripTrailingSlash(DASHBOARD_URL),
     token: param || WIDGET_TOKEN,
+    inAppPreviewSize: null,
   };
 }
 

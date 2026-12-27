@@ -48,6 +48,7 @@ RUN npm ci --omit=dev --workspace server --include-workspace-root && npm cache c
 
 # Application code and built assets from the builder stage.
 COPY server ./server
+COPY scripts/iphone-widget.js ./scripts/iphone-widget.js
 COPY --from=builder /app/web/dist ./web/dist
 
 # Writable data dir for the SQLite cache, owned by the non-root runtime user.

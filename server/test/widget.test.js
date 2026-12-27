@@ -338,3 +338,32 @@ test('GET /api/widget/summary honors ?baseline=7d query parameter', async () => 
   // Latest snapshot from earlier test has 1000 users vs 500 users 7d ago => +100%.
   assert.equal(visitors.pace.deltaText, '▲ 100%');
 });
+
+test('GET /api/widget/script requires auth and serves iphone-widget.js with ETag / 304 support', async () => {
+  process.env.WIDGET_API_TOKEN = 'super-secret-widget-token';
+
+  const unauth = await fetch(`${base}/api/widget/script`);
+  assert.equal(unauth.status, 401);
+
+  const res = await fetch(`${base}/api/widget/script`, {
+    headers: { authorization: 'Bearer super-secret-widget-token' },
+  });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type') || '', /application\/javascript/);
+  assert.equal(res.headers.get('cache-control'), 'no-cache');
+  const etag = res.headers.get('etag');
+  assert.ok(etag && etag.startsWith('"'));
+
+  const body = await res.text();
+  assert.match(body, /function buildWidget\(/);
+  assert.match(body, /__WIDGET_OVERRIDE__/);
+
+  const notModified = await fetch(`${base}/api/widget/script`, {
+    headers: {
+      authorization: 'Bearer super-secret-widget-token',
+      'if-none-match': etag,
+    },
+  });
+  assert.equal(notModified.status, 304);
+  assert.equal(await notModified.text(), '');
+});
