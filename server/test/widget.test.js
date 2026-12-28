@@ -367,3 +367,102 @@ test('GET /api/widget/script requires auth and serves iphone-widget.js with ETag
   assert.equal(notModified.status, 304);
   assert.equal(await notModified.text(), '');
 });
+
+test('buildWidgetSummary prefers Cloudflare Web Analytics for Visitors, Page views, and Google referrals (Today + MTD)', () => {
+  const cfConfig = {
+    ...TEST_CONFIG,
+    sources: {
+      ...TEST_CONFIG.sources,
+      cloudflare: { enabled: true, config: { accountId: 'acct-1' } },
+    },
+  };
+
+  const summary = buildWidgetSummary(
+    cfConfig,
+    {
+      cloudflare: {
+        fetchedAt: '2026-12-24T15:00:00.000Z',
+        data: {
+          sections: {
+            webAnalytics: {
+              ok: true,
+              todayDate: '2026-12-24',
+              yesterdayDate: '2026-12-23',
+              mtdPeriod: { startDate: '2026-12-01', endDate: '2026-12-24' },
+              today: { visits: 1500, pageViews: 3600 },
+              yesterday: { visits: 2000, pageViews: 4800 },
+              mtd: { visits: 32000, pageViews: 78500 },
+              googleSearch: {
+                today: { visits: 600, pageViews: 720 },
+                yesterday: { visits: 800, pageViews: 950 },
+                mtd: { visits: 14200, pageViews: 17100 },
+              },
+            },
+          },
+        },
+        sameTimeYesterday: {
+          fetchedAt: '2026-12-23T15:00:00.000Z',
+          payload: {
+            sections: {
+              webAnalytics: {
+                ok: true,
+                todayDate: '2026-12-23',
+                today: { visits: 1000, pageViews: 3000 },
+                googleSearch: {
+                  today: { visits: 500, pageViews: 600 },
+                },
+              },
+            },
+          },
+        },
+      },
+      // GA4 and GSC also present to confirm Cloudflare takes precedence.
+      ga4: {
+        fetchedAt: '2026-12-24T15:00:00.000Z',
+        data: {
+          sections: {
+            daily: {
+              ok: true,
+              today: { totalUsers: 999, screenPageViews: 1999 },
+              yesterday: { totalUsers: 999, screenPageViews: 1999 },
+              mtd: { totalUsers: 9999, screenPageViews: 19999 },
+            },
+          },
+        },
+      },
+      searchConsole: {
+        fetchedAt: '2026-12-24T15:00:00.000Z',
+        data: {
+          daily: {
+            todayDate: '2026-12-24',
+            today: { clicks: 123 },
+            yesterday: { clicks: 456 },
+          },
+          mtd: { clicks: 4567, ctr: 0.04, position: 7.2 },
+        },
+      },
+    },
+    { now: new Date('2026-12-24T15:00:00.000Z') },
+  );
+
+  const visitors = summary.items.find((item) => item.key === 'visitors');
+  assert.equal(visitors.fullLabel, 'Visitors today');
+  assert.equal(visitors.value, '1,500');
+  assert.equal(visitors.pace.deltaText, '▲ 50%');
+  assert.equal(visitors.mtd.value, '32K');
+  assert.match(visitors.mtd.tooltip, /Cloudflare Web Analytics/);
+
+  const pageviews = summary.items.find((item) => item.key === 'pageviews');
+  assert.equal(pageviews.fullLabel, 'Page views today');
+  assert.equal(pageviews.value, '3,600');
+  assert.equal(pageviews.pace.deltaText, '▲ 20%');
+  assert.equal(pageviews.mtd.value, '78.5K');
+
+  const clicks = summary.items.find((item) => item.key === 'clicks');
+  assert.equal(clicks.label, 'Google');
+  assert.equal(clicks.fullLabel, 'Google referrals today');
+  assert.equal(clicks.value, '600');
+  assert.equal(clicks.pace.deltaText, '▲ 20%');
+  assert.equal(clicks.mtd.value, '14.2K');
+  assert.match(clicks.mtd.tooltip, /Google Search referrals/);
+});

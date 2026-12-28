@@ -16,6 +16,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Sources whose snapshots feed the top headline summary. */
 export const SUMMARY_SOURCES = [
+  'cloudflare',
   'ga4',
   'simpleAnalytics',
   'searchConsole',
@@ -118,13 +119,46 @@ function buildMonthMtd(snapshots, { now, timeZone }) {
   let adRevenueMtd;
   let aiSpendMtd;
 
+  const cf = snapshots.cloudflare?.data;
+  const cfRum = cf?.sections?.webAnalytics?.ok ? cf.sections.webAnalytics : null;
   const ga4 = snapshots.ga4?.data;
   const ga4Daily = ga4?.sections?.daily?.ok ? ga4.sections.daily : null;
   const ga4Mtd = ga4Daily?.mtd ?? null;
   const sa = snapshots.simpleAnalytics?.data;
   const saDays = sa?.sections?.daily?.ok ? sa.sections.daily.days : null;
 
-  if (ga4Mtd) {
+  const cfMtd =
+    cfRum?.mtd ??
+    (Array.isArray(cfRum?.daily)
+      ? (() => {
+          const mtdDays = cfRum.daily.filter(
+            (day) => typeof day.date === 'string' && day.date >= monthStart,
+          );
+          if (mtdDays.length === 0) return null;
+          return {
+            visits: mtdDays.reduce((sum, day) => sum + (num(day.visits) ?? 0), 0),
+            pageViews: mtdDays.reduce((sum, day) => sum + (num(day.pageViews) ?? 0), 0),
+          };
+        })()
+      : null);
+
+  if (cfMtd) {
+    const span = cfRum?.mtdPeriod ? periodSpan(cfRum.mtdPeriod) : mtdLabel;
+    if (num(cfMtd.visits) !== null) {
+      visitors = {
+        label: mtdLabel,
+        value: count(cfMtd.visits),
+        tooltip: `Cloudflare Web Analytics · ${span}`,
+      };
+    }
+    if (num(cfMtd.pageViews) !== null) {
+      pageviews = {
+        label: mtdLabel,
+        value: count(cfMtd.pageViews),
+        tooltip: `Cloudflare Web Analytics · ${span}`,
+      };
+    }
+  } else if (ga4Mtd) {
     const span = ga4Daily?.mtdPeriod ? periodSpan(ga4Daily.mtdPeriod) : mtdLabel;
     if (num(ga4Mtd.totalUsers) !== null) {
       visitors = {
@@ -158,8 +192,16 @@ function buildMonthMtd(snapshots, { now, timeZone }) {
     }
   }
 
+  const cfGoogleMtd = cfRum?.googleSearch?.mtd ?? null;
   const gsc = snapshots.searchConsole?.data;
-  if (gsc?.mtd && num(gsc.mtd.clicks) !== null) {
+  if (cfGoogleMtd && num(cfGoogleMtd.visits) !== null) {
+    const span = cfRum?.mtdPeriod ? periodSpan(cfRum.mtdPeriod) : mtdLabel;
+    clicks = {
+      label: mtdLabel,
+      value: count(cfGoogleMtd.visits),
+      tooltip: `Cloudflare Web Analytics · Google Search referrals (${span})`,
+    };
+  } else if (gsc?.mtd && num(gsc.mtd.clicks) !== null) {
     const span = periodSpan({ startDate: gsc.mtd.startDate, endDate: gsc.mtd.endDate });
     clicks = {
       label: mtdLabel,
@@ -296,12 +338,76 @@ function buildSummaryItems(snapshots, monthMtd, { baseline = 'yesterday', timeZo
   const prevFor = (key) =>
     baseline === '7d' ? snapshots[key]?.sameTimeLastWeek : snapshots[key]?.sameTimeYesterday;
 
+  const cf = snapshots.cloudflare?.data;
+  const cfRum = cf?.sections?.webAnalytics?.ok ? cf.sections.webAnalytics : null;
+  const cfPrev = prevFor('cloudflare');
+  const cfPrevRum = cfPrev?.payload?.sections?.webAnalytics?.ok
+    ? cfPrev.payload.sections.webAnalytics
+    : null;
+  const canCompareCf = Boolean(
+    cfPrevRum && (!cfRum?.todayDate || cfPrevRum.todayDate !== cfRum.todayDate),
+  );
+
   const ga4 = snapshots.ga4?.data;
   const ga4Prev = prevFor('ga4');
   const ga4PrevPayload = ga4Prev?.payload;
   const sa = snapshots.simpleAnalytics?.data;
 
-  if (ga4?.sections?.daily?.ok) {
+  if (cfRum && (cfRum.today || cfRum.yesterday)) {
+    const todayVisits = cfRum.today?.visits ?? 0;
+    const yesterdayVisits = cfRum.yesterday?.visits ?? null;
+    const prevTodayVisits = canCompareCf ? cfPrevRum.today?.visits : null;
+    const visitorsPace = paceOf(
+      todayVisits,
+      prevTodayVisits,
+      yesterdayVisits,
+      count,
+      cfPrev?.fetchedAt,
+      timeZone,
+    );
+    items.push({
+      key: 'visitors',
+      label: 'Visitors',
+      fullLabel: 'Visitors today',
+      value: count(todayVisits),
+      hint:
+        yesterdayVisits !== null
+          ? visitorsPace
+            ? `${count(yesterdayVisits)} full yesterday`
+            : `Yesterday: ${count(yesterdayVisits)}`
+          : 'Cloudflare Web Analytics',
+      progress: progressOf(todayVisits, yesterdayVisits),
+      pace: visitorsPace,
+      mtd: monthMtd.visitors ?? null,
+    });
+
+    const todayPageViews = cfRum.today?.pageViews ?? 0;
+    const yesterdayPageViews = cfRum.yesterday?.pageViews ?? null;
+    const prevTodayPageViews = canCompareCf ? cfPrevRum.today?.pageViews : null;
+    const pageViewsPace = paceOf(
+      todayPageViews,
+      prevTodayPageViews,
+      yesterdayPageViews,
+      count,
+      cfPrev?.fetchedAt,
+      timeZone,
+    );
+    items.push({
+      key: 'pageviews',
+      label: 'Page views',
+      fullLabel: 'Page views today',
+      value: count(todayPageViews),
+      hint:
+        yesterdayPageViews !== null
+          ? pageViewsPace
+            ? `${count(yesterdayPageViews)} full yesterday`
+            : `Yesterday: ${count(yesterdayPageViews)}`
+          : 'Cloudflare Web Analytics',
+      progress: progressOf(todayPageViews, yesterdayPageViews),
+      pace: pageViewsPace,
+      mtd: monthMtd.pageviews ?? null,
+    });
+  } else if (ga4?.sections?.daily?.ok) {
     const prevDaily = ga4PrevPayload?.sections?.daily?.ok ? ga4PrevPayload.sections.daily : null;
     items.push({
       key: 'visitors',
@@ -371,10 +477,38 @@ function buildSummaryItems(snapshots, monthMtd, { baseline = 'yesterday', timeZo
     });
   }
 
+  const cfGoogle = cfRum?.googleSearch ?? null;
   const gsc = snapshots.searchConsole?.data;
   const gscPrev = prevFor('searchConsole');
   const gscPrevPayload = gscPrev?.payload;
-  if (gsc?.daily?.today || gsc?.daily?.yesterday) {
+  if (cfGoogle && (cfGoogle.today || cfGoogle.yesterday)) {
+    const todayGoogle = cfGoogle.today?.visits ?? 0;
+    const yesterdayGoogle = cfGoogle.yesterday?.visits ?? null;
+    const prevTodayGoogle = canCompareCf ? cfPrevRum.googleSearch?.today?.visits : null;
+    const pace = paceOf(
+      todayGoogle,
+      prevTodayGoogle,
+      yesterdayGoogle,
+      count,
+      cfPrev?.fetchedAt,
+      timeZone,
+    );
+    items.push({
+      key: 'clicks',
+      label: 'Google',
+      fullLabel: 'Google referrals today',
+      value: count(todayGoogle),
+      hint:
+        yesterdayGoogle !== null
+          ? pace
+            ? `${count(yesterdayGoogle)} full yesterday`
+            : `Yesterday: ${count(yesterdayGoogle)}`
+          : 'Cloudflare Web Analytics',
+      progress: progressOf(todayGoogle, yesterdayGoogle),
+      pace,
+      mtd: monthMtd.clicks ?? null,
+    });
+  } else if (gsc?.daily?.today || gsc?.daily?.yesterday) {
     const todayClicks = gsc.daily.today ? count(gsc.daily.today.clicks) : 'Pending';
     const yesterdayClicks = gsc.daily.yesterday ? count(gsc.daily.yesterday.clicks) : 'Pending';
     const prevTodayClicks =

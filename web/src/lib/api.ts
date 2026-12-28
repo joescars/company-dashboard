@@ -606,9 +606,18 @@ export interface CloudflarePayload {
     webAnalytics?: Section<{
       windowDays: number;
       hosts: string[];
+      todayDate?: string | null;
+      yesterdayDate?: string | null;
+      mtdPeriod?: { startDate: string; endDate: string } | null;
       totals: { visits: number; pageViews: number };
       today: { visits: number; pageViews: number } | null;
       yesterday: { visits: number; pageViews: number } | null;
+      mtd?: { visits: number; pageViews: number } | null;
+      googleSearch?: {
+        today: { visits: number; pageViews: number } | null;
+        yesterday: { visits: number; pageViews: number } | null;
+        mtd: { visits: number; pageViews: number } | null;
+      } | null;
       daily: { date: string; visits: number; pageViews: number }[];
       referrers: { host: string; visits: number; pageViews: number }[];
       todayReferrers?: { host: string; visits: number; pageViews: number }[];

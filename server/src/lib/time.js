@@ -60,3 +60,47 @@ export function trailingPeriod(days, now = new Date(), timeZone = 'UTC') {
 export function monthStartIso(date = new Date(), timeZone = 'UTC') {
   return `${localIsoDate(date, timeZone).slice(0, 7)}-01`;
 }
+
+/**
+ * Return the UTC Date corresponding to local midnight (`00:00:00.000`) of
+ * `isoDate` (`YYYY-MM-DD`) in `timeZone` (DST-safe).
+ */
+export function localMidnightUtc(isoDate, timeZone = 'UTC') {
+  const tz = validTimeZone(timeZone) ?? 'UTC';
+  const [year, month, day] = isoDate.split('-').map(Number);
+  const target = Date.UTC(year, month - 1, day, 0, 0, 0, 0);
+  if (tz === 'UTC') return new Date(target);
+
+  const fmt = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  });
+
+  let guess = target;
+  for (let i = 0; i < 2; i += 1) {
+    const parts = fmt.formatToParts(new Date(guess));
+    const p = (type) => Number(parts.find((part) => part.type === type)?.value);
+    const asUtc = Date.UTC(p('year'), p('month') - 1, p('day'), p('hour'), p('minute'), p('second'));
+    const diff = asUtc - target;
+    if (diff === 0) break;
+    guess -= diff;
+  }
+  return new Date(guess);
+}
+
+/**
+ * Inclusive UTC ISO `[since, until]` bounds covering local calendar days
+ * `startIsoDate` through `endIsoDate` in `timeZone`.
+ */
+export function localRangeUtc(startIsoDate, endIsoDate, timeZone = 'UTC') {
+  const since = localMidnightUtc(startIsoDate, timeZone).toISOString();
+  const nextMidnight = localMidnightUtc(shiftIsoDate(endIsoDate, 1), timeZone);
+  const until = new Date(nextMidnight.getTime() - 1).toISOString();
+  return { since, until };
+}

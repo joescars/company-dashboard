@@ -15,7 +15,13 @@
  * Unconfigured sections are omitted rather than marked errored.
  */
 
-import { resolveTimeZone, shiftIsoDate, trailingPeriod } from '../lib/time.js';
+import {
+  localRangeUtc,
+  monthStartIso,
+  resolveTimeZone,
+  shiftIsoDate,
+  trailingPeriod,
+} from '../lib/time.js';
 
 export const SOURCE_KEY = 'cloudflare';
 
@@ -103,6 +109,7 @@ const WEB_ANALYTICS_QUERY_BY_HOSTS = `query AccountWebAnalyticsByHosts(
   $todayUntil: Time!
   $yesterdaySince: Time!
   $yesterdayUntil: Time!
+  $mtdSince: Time!
   $hosts: [string!]
 ) {
   viewer {
@@ -115,6 +122,27 @@ const WEB_ANALYTICS_QUERY_BY_HOSTS = `query AccountWebAnalyticsByHosts(
         count
         sum { visits }
         dimensions { date }
+      }
+      todayTotals: rumPageloadEventsAdaptiveGroups(
+        limit: 1
+        filter: { datetime_geq: $todaySince, datetime_leq: $todayUntil, requestHost_in: $hosts }
+      ) {
+        count
+        sum { visits }
+      }
+      yesterdayTotals: rumPageloadEventsAdaptiveGroups(
+        limit: 1
+        filter: { datetime_geq: $yesterdaySince, datetime_leq: $yesterdayUntil, requestHost_in: $hosts }
+      ) {
+        count
+        sum { visits }
+      }
+      mtdTotals: rumPageloadEventsAdaptiveGroups(
+        limit: 1
+        filter: { datetime_geq: $mtdSince, datetime_leq: $todayUntil, requestHost_in: $hosts }
+      ) {
+        count
+        sum { visits }
       }
       referrers: rumPageloadEventsAdaptiveGroups(
         limit: 25
@@ -155,6 +183,7 @@ const WEB_ANALYTICS_QUERY_ALL = `query AccountWebAnalytics(
   $todayUntil: Time!
   $yesterdaySince: Time!
   $yesterdayUntil: Time!
+  $mtdSince: Time!
 ) {
   viewer {
     accounts(filter: { accountTag: $accountTag }) {
@@ -166,6 +195,27 @@ const WEB_ANALYTICS_QUERY_ALL = `query AccountWebAnalytics(
         count
         sum { visits }
         dimensions { date }
+      }
+      todayTotals: rumPageloadEventsAdaptiveGroups(
+        limit: 1
+        filter: { datetime_geq: $todaySince, datetime_leq: $todayUntil }
+      ) {
+        count
+        sum { visits }
+      }
+      yesterdayTotals: rumPageloadEventsAdaptiveGroups(
+        limit: 1
+        filter: { datetime_geq: $yesterdaySince, datetime_leq: $yesterdayUntil }
+      ) {
+        count
+        sum { visits }
+      }
+      mtdTotals: rumPageloadEventsAdaptiveGroups(
+        limit: 1
+        filter: { datetime_geq: $mtdSince, datetime_leq: $todayUntil }
+      ) {
+        count
+        sum { visits }
       }
       referrers: rumPageloadEventsAdaptiveGroups(
         limit: 25
@@ -189,6 +239,116 @@ const WEB_ANALYTICS_QUERY_ALL = `query AccountWebAnalytics(
         limit: 25
         orderBy: [sum_visits_DESC]
         filter: { datetime_geq: $yesterdaySince, datetime_leq: $yesterdayUntil }
+      ) {
+        count
+        sum { visits }
+        dimensions { refererHost }
+      }
+    }
+  }
+}`;
+
+const WEB_ANALYTICS_GOOGLE_QUERY_BY_HOSTS = `query AccountWebAnalyticsGoogleByHosts(
+  $accountTag: string!
+  $todaySince: Time!
+  $todayUntil: Time!
+  $yesterdaySince: Time!
+  $yesterdayUntil: Time!
+  $mtdSince: Time!
+  $hosts: [string!]
+) {
+  viewer {
+    accounts(filter: { accountTag: $accountTag }) {
+      googleReferrersToday: rumPageloadEventsAdaptiveGroups(
+        limit: 100
+        orderBy: [sum_visits_DESC]
+        filter: {
+          datetime_geq: $todaySince
+          datetime_leq: $todayUntil
+          requestHost_in: $hosts
+          refererHost_like: "%google%"
+        }
+      ) {
+        count
+        sum { visits }
+        dimensions { refererHost }
+      }
+      googleReferrersYesterday: rumPageloadEventsAdaptiveGroups(
+        limit: 100
+        orderBy: [sum_visits_DESC]
+        filter: {
+          datetime_geq: $yesterdaySince
+          datetime_leq: $yesterdayUntil
+          requestHost_in: $hosts
+          refererHost_like: "%google%"
+        }
+      ) {
+        count
+        sum { visits }
+        dimensions { refererHost }
+      }
+      googleReferrersMtd: rumPageloadEventsAdaptiveGroups(
+        limit: 100
+        orderBy: [sum_visits_DESC]
+        filter: {
+          datetime_geq: $mtdSince
+          datetime_leq: $todayUntil
+          requestHost_in: $hosts
+          refererHost_like: "%google%"
+        }
+      ) {
+        count
+        sum { visits }
+        dimensions { refererHost }
+      }
+    }
+  }
+}`;
+
+const WEB_ANALYTICS_GOOGLE_QUERY_ALL = `query AccountWebAnalyticsGoogle(
+  $accountTag: string!
+  $todaySince: Time!
+  $todayUntil: Time!
+  $yesterdaySince: Time!
+  $yesterdayUntil: Time!
+  $mtdSince: Time!
+) {
+  viewer {
+    accounts(filter: { accountTag: $accountTag }) {
+      googleReferrersToday: rumPageloadEventsAdaptiveGroups(
+        limit: 100
+        orderBy: [sum_visits_DESC]
+        filter: {
+          datetime_geq: $todaySince
+          datetime_leq: $todayUntil
+          refererHost_like: "%google%"
+        }
+      ) {
+        count
+        sum { visits }
+        dimensions { refererHost }
+      }
+      googleReferrersYesterday: rumPageloadEventsAdaptiveGroups(
+        limit: 100
+        orderBy: [sum_visits_DESC]
+        filter: {
+          datetime_geq: $yesterdaySince
+          datetime_leq: $yesterdayUntil
+          refererHost_like: "%google%"
+        }
+      ) {
+        count
+        sum { visits }
+        dimensions { refererHost }
+      }
+      googleReferrersMtd: rumPageloadEventsAdaptiveGroups(
+        limit: 100
+        orderBy: [sum_visits_DESC]
+        filter: {
+          datetime_geq: $mtdSince
+          datetime_leq: $todayUntil
+          refererHost_like: "%google%"
+        }
       ) {
         count
         sum { visits }
@@ -627,6 +787,42 @@ export function shapeWorkers(input, { windowDays = WORKERS_LOOKBACK_DAYS } = {})
   };
 }
 
+const GOOGLE_SEARCH_HOST_RE = /^(?:(?:www|m|search)\.)?google\.[a-z]{2,}(?:\.[a-z]{2})?$/;
+
+/**
+ * True when `host` is a Google Search referrer hostname (including regional
+ * domains like `www.google.co.uk` and the Android Google Search app), while
+ * excluding non-search Google properties like `mail.google.com` or `maps.google.com`.
+ */
+export function isGoogleSearchReferrerHost(host) {
+  const cleaned = cleanStr(host)?.toLowerCase();
+  if (!cleaned) return false;
+  if (cleaned === 'com.google.android.googlequicksearchbox') return true;
+  return GOOGLE_SEARCH_HOST_RE.test(cleaned);
+}
+
+function sumRumTotalsGroups(rawGroups) {
+  let visits = 0;
+  let pageViews = 0;
+  for (const group of Array.isArray(rawGroups) ? rawGroups : []) {
+    visits += num(group?.sum?.visits) ?? 0;
+    pageViews += num(group?.count) ?? 0;
+  }
+  return { visits, pageViews };
+}
+
+function sumGoogleSearchReferrerGroups(rawGroups) {
+  let visits = 0;
+  let pageViews = 0;
+  for (const group of Array.isArray(rawGroups) ? rawGroups : []) {
+    const rawHost = cleanStr(group?.dimensions?.refererHost);
+    if (!isGoogleSearchReferrerHost(rawHost)) continue;
+    visits += num(group?.sum?.visits) ?? 0;
+    pageViews += num(group?.count) ?? 0;
+  }
+  return { visits, pageViews };
+}
+
 function shapeReferrerGroups(rawGroups) {
   const byRef = new Map();
   for (const group of Array.isArray(rawGroups) ? rawGroups : []) {
@@ -647,12 +843,12 @@ function shapeReferrerGroups(rawGroups) {
 }
 
 /**
- * Shape Cloudflare Web Analytics (RUM) daily & referrer groups into
- * `{ windowDays, hosts, totals, today, yesterday, daily, referrers, todayReferrers, yesterdayReferrers }`.
+ * Shape Cloudflare Web Analytics (RUM) daily, MTD, referrer, and Google Search
+ * referral groups into a normalized payload.
  */
 export function shapeWebAnalytics(
   input,
-  { todayDate, yesterdayDate, hosts = [], windowDays = WEB_ANALYTICS_LOOKBACK_DAYS } = {},
+  { todayDate, yesterdayDate, monthStart = null, hosts = [], windowDays = WEB_ANALYTICS_LOOKBACK_DAYS } = {},
 ) {
   const account = input?.viewer?.accounts?.[0] ?? input ?? {};
   const rawDaily = Array.isArray(account?.daily) ? account.daily : [];
@@ -679,19 +875,72 @@ export function shapeWebAnalytics(
   const todayRow = todayDate ? byDate.get(todayDate) ?? null : null;
   const yesterdayRow = yesterdayDate ? byDate.get(yesterdayDate) ?? null : null;
 
+  const today = Array.isArray(account?.todayTotals)
+    ? sumRumTotalsGroups(account.todayTotals)
+    : todayRow
+      ? { visits: todayRow.visits, pageViews: todayRow.pageViews }
+      : null;
+
+  const yesterday = Array.isArray(account?.yesterdayTotals)
+    ? sumRumTotalsGroups(account.yesterdayTotals)
+    : yesterdayRow
+      ? { visits: yesterdayRow.visits, pageViews: yesterdayRow.pageViews }
+      : null;
+
+  let mtd = null;
+  if (Array.isArray(account?.mtdTotals)) {
+    mtd = sumRumTotalsGroups(account.mtdTotals);
+  } else if (monthStart && daily.length > 0) {
+    const mtdDays = daily.filter((day) => day.date >= monthStart);
+    if (mtdDays.length > 0) {
+      mtd = {
+        visits: mtdDays.reduce((sum, day) => sum + day.visits, 0),
+        pageViews: mtdDays.reduce((sum, day) => sum + day.pageViews, 0),
+      };
+    }
+  }
+
   const referrers = shapeReferrerGroups(account?.referrers);
   const todayReferrers = shapeReferrerGroups(account?.referrersToday);
   const yesterdayReferrers = shapeReferrerGroups(account?.referrersYesterday);
 
+  const googleToday = Array.isArray(account?.googleReferrersToday)
+    ? sumGoogleSearchReferrerGroups(account.googleReferrersToday)
+    : Array.isArray(account?.referrersToday)
+      ? sumGoogleSearchReferrerGroups(account.referrersToday)
+      : null;
+  const googleYesterday = Array.isArray(account?.googleReferrersYesterday)
+    ? sumGoogleSearchReferrerGroups(account.googleReferrersYesterday)
+    : Array.isArray(account?.referrersYesterday)
+      ? sumGoogleSearchReferrerGroups(account.referrersYesterday)
+      : null;
+  const googleMtd = Array.isArray(account?.googleReferrersMtd)
+    ? sumGoogleSearchReferrerGroups(account.googleReferrersMtd)
+    : null;
+
+  const googleSearch =
+    googleToday || googleYesterday || googleMtd
+      ? {
+          today: googleToday,
+          yesterday: googleYesterday,
+          mtd: googleMtd,
+        }
+      : null;
+
   return {
     windowDays,
     hosts: [...hosts],
+    todayDate: todayDate ?? null,
+    yesterdayDate: yesterdayDate ?? null,
+    mtdPeriod: monthStart && todayDate ? { startDate: monthStart, endDate: todayDate } : null,
     totals: {
       visits: totalVisits,
       pageViews: totalPageViews,
     },
-    today: todayRow ? { visits: todayRow.visits, pageViews: todayRow.pageViews } : null,
-    yesterday: yesterdayRow ? { visits: yesterdayRow.visits, pageViews: yesterdayRow.pageViews } : null,
+    today,
+    yesterday,
+    mtd,
+    googleSearch,
     daily,
     referrers,
     todayReferrers,
@@ -815,16 +1064,28 @@ export async function fetchCloudflare(config, { fetchImpl, now = () => new Date(
       timeZone,
     );
     const rumYesterdayDate = shiftIsoDate(rumEndDate, -1);
+    const rumMonthStart = monthStartIso(stamp, timeZone);
     const until = stamp.toISOString();
-    const rumSince = `${rumStartDate}T00:00:00.000Z`;
-    const todaySince = `${rumEndDate}T00:00:00.000Z`;
-    const todayEndOfDay = `${rumEndDate}T23:59:59.999Z`;
+    const { since: rumSince } = localRangeUtc(rumStartDate, rumEndDate, timeZone);
+    const { since: todaySince, until: todayEndOfDay } = localRangeUtc(
+      rumEndDate,
+      rumEndDate,
+      timeZone,
+    );
     const todayUntil =
       until >= todaySince && until < todayEndOfDay ? until : todayEndOfDay;
-    const yesterdaySince = `${rumYesterdayDate}T00:00:00.000Z`;
-    const yesterdayUntil = `${rumYesterdayDate}T23:59:59.999Z`;
+    const { since: yesterdaySince, until: yesterdayUntil } = localRangeUtc(
+      rumYesterdayDate,
+      rumYesterdayDate,
+      timeZone,
+    );
+    const { since: mtdSince } = localRangeUtc(rumMonthStart, rumEndDate, timeZone);
     const rumQuery =
       webAnalyticsHosts.length > 0 ? WEB_ANALYTICS_QUERY_BY_HOSTS : WEB_ANALYTICS_QUERY_ALL;
+    const rumGoogleQuery =
+      webAnalyticsHosts.length > 0
+        ? WEB_ANALYTICS_GOOGLE_QUERY_BY_HOSTS
+        : WEB_ANALYTICS_GOOGLE_QUERY_ALL;
     const rumBaseVars = {
       accountTag: accountId,
       since: rumSince,
@@ -833,29 +1094,53 @@ export async function fetchCloudflare(config, { fetchImpl, now = () => new Date(
       todayUntil,
       yesterdaySince,
       yesterdayUntil,
+      mtdSince,
     };
     const rumVars =
       webAnalyticsHosts.length > 0
         ? { ...rumBaseVars, hosts: webAnalyticsHosts }
         : rumBaseVars;
+    const rumGoogleBaseVars = {
+      accountTag: accountId,
+      todaySince,
+      todayUntil,
+      yesterdaySince,
+      yesterdayUntil,
+      mtdSince,
+    };
+    const rumGoogleVars =
+      webAnalyticsHosts.length > 0
+        ? { ...rumGoogleBaseVars, hosts: webAnalyticsHosts }
+        : rumGoogleBaseVars;
 
     tasks.push(
-      postGraphql('webAnalytics', rumQuery, rumVars, { apiToken, fetchImpl: doFetch }).then(
-        (res) => [
+      Promise.all([
+        postGraphql('webAnalytics', rumQuery, rumVars, { apiToken, fetchImpl: doFetch }),
+        postGraphql('webAnalyticsGoogle', rumGoogleQuery, rumGoogleVars, {
+          apiToken,
+          fetchImpl: doFetch,
+        }),
+      ]).then(([coreRes, googleRes]) => {
+        if (!coreRes.ok) return ['webAnalytics', coreRes];
+        const coreAccount = coreRes.data?.viewer?.accounts?.[0] ?? {};
+        const googleAccount = googleRes.ok ? (googleRes.data?.viewer?.accounts?.[0] ?? {}) : {};
+        return [
           'webAnalytics',
-          res.ok
-            ? {
-                ok: true,
-                ...shapeWebAnalytics(res.data, {
-                  todayDate: rumEndDate,
-                  yesterdayDate: rumYesterdayDate,
-                  hosts: webAnalyticsHosts,
-                  windowDays: WEB_ANALYTICS_LOOKBACK_DAYS,
-                }),
-              }
-            : res,
-        ],
-      ),
+          {
+            ok: true,
+            ...shapeWebAnalytics(
+              { ...coreAccount, ...googleAccount },
+              {
+                todayDate: rumEndDate,
+                yesterdayDate: rumYesterdayDate,
+                monthStart: rumMonthStart,
+                hosts: webAnalyticsHosts,
+                windowDays: WEB_ANALYTICS_LOOKBACK_DAYS,
+              },
+            ),
+          },
+        ];
+      }),
     );
 
     const since = new Date(
