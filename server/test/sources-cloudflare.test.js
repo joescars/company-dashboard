@@ -4,7 +4,6 @@ import test from 'node:test';
 import {
   cloudflareConfigFromApp,
   fetchCloudflare,
-  isGoogleSearchReferrerHost,
   shapePages,
   shapeTraffic,
   shapeWaf,
@@ -150,24 +149,6 @@ const SAMPLE_WEB_ANALYTICS_REFERRERS_YESTERDAY = [
   { dimensions: { refererHost: 'www.bing.com' }, count: 120, sum: { visits: 110 } },
 ];
 
-const SAMPLE_WEB_ANALYTICS_GOOGLE_TODAY = [
-  { dimensions: { refererHost: 'www.google.com' }, count: 700, sum: { visits: 650 } },
-  { dimensions: { refererHost: 'www.google.co.uk' }, count: 45, sum: { visits: 40 } },
-  { dimensions: { refererHost: 'com.google.android.googlequicksearchbox' }, count: 12, sum: { visits: 10 } },
-  { dimensions: { refererHost: 'mail.google.com' }, count: 99, sum: { visits: 88 } },
-];
-
-const SAMPLE_WEB_ANALYTICS_GOOGLE_YESTERDAY = [
-  { dimensions: { refererHost: 'www.google.com' }, count: 540, sum: { visits: 500 } },
-  { dimensions: { refererHost: 'maps.google.com' }, count: 30, sum: { visits: 25 } },
-];
-
-const SAMPLE_WEB_ANALYTICS_GOOGLE_MTD = [
-  { dimensions: { refererHost: 'www.google.com' }, count: 8400, sum: { visits: 7800 } },
-  { dimensions: { refererHost: 'google.ca' }, count: 220, sum: { visits: 200 } },
-  { dimensions: { refererHost: 'news.google.com' }, count: 500, sum: { visits: 450 } },
-];
-
 const SAMPLE_PAGES_PROJECTS = [
   {
     name: 'marketing-site',
@@ -226,21 +207,6 @@ function makeHappyFetch({ onRequest } = {}) {
           },
         });
       }
-      if (parsed.query.includes('googleReferrersToday')) {
-        return jsonResponse({
-          data: {
-            viewer: {
-              accounts: [
-                {
-                  googleReferrersToday: SAMPLE_WEB_ANALYTICS_GOOGLE_TODAY,
-                  googleReferrersYesterday: SAMPLE_WEB_ANALYTICS_GOOGLE_YESTERDAY,
-                  googleReferrersMtd: SAMPLE_WEB_ANALYTICS_GOOGLE_MTD,
-                },
-              ],
-            },
-          },
-        });
-      }
       if (parsed.query.includes('rumPageloadEventsAdaptiveGroups')) {
         return jsonResponse({
           data: {
@@ -248,9 +214,6 @@ function makeHappyFetch({ onRequest } = {}) {
               accounts: [
                 {
                   daily: SAMPLE_WEB_ANALYTICS_DAILY,
-                  todayTotals: [{ count: 2500, sum: { visits: 1800 } }],
-                  yesterdayTotals: [{ count: 1200, sum: { visits: 900 } }],
-                  mtdTotals: [{ count: 18500, sum: { visits: 13200 } }],
                   referrers: SAMPLE_WEB_ANALYTICS_REFERRERS,
                   referrersToday: SAMPLE_WEB_ANALYTICS_REFERRERS_TODAY,
                   referrersYesterday: SAMPLE_WEB_ANALYTICS_REFERRERS_YESTERDAY,
@@ -291,7 +254,7 @@ test('happy path across all 5 sections (traffic, waf, webAnalytics, workers, pag
   assert.equal(result.ok, true);
   assert.equal(result.fetchedAt, '2026-07-15T12:00:00.000Z');
   assert.equal(result.errors, null);
-  assert.equal(requests.length, 6);
+  assert.equal(requests.length, 5);
   for (const req of requests) {
     assert.equal(req.init.headers.Authorization, 'Bearer cf-token-test');
     assert.equal(req.init.headers.Accept, 'application/json');
@@ -361,21 +324,9 @@ test('happy path across all 5 sections (traffic, waf, webAnalytics, workers, pag
   assert.equal(result.sections.webAnalytics.ok, true);
   assert.equal(result.sections.webAnalytics.windowDays, 28);
   assert.deepEqual(result.sections.webAnalytics.hosts, ['example.com']);
-  assert.equal(result.sections.webAnalytics.todayDate, '2026-07-15');
-  assert.equal(result.sections.webAnalytics.yesterdayDate, '2026-07-14');
-  assert.deepEqual(result.sections.webAnalytics.mtdPeriod, {
-    startDate: '2026-07-01',
-    endDate: '2026-07-15',
-  });
   assert.deepEqual(result.sections.webAnalytics.totals, { visits: 2700, pageViews: 3700 });
   assert.deepEqual(result.sections.webAnalytics.today, { visits: 1800, pageViews: 2500 });
   assert.deepEqual(result.sections.webAnalytics.yesterday, { visits: 900, pageViews: 1200 });
-  assert.deepEqual(result.sections.webAnalytics.mtd, { visits: 13200, pageViews: 18500 });
-  assert.deepEqual(result.sections.webAnalytics.googleSearch, {
-    today: { visits: 700, pageViews: 757 },
-    yesterday: { visits: 500, pageViews: 540 },
-    mtd: { visits: 8000, pageViews: 8620 },
-  });
   assert.equal(result.sections.webAnalytics.daily.length, 2);
   assert.deepEqual(result.sections.webAnalytics.referrers, [
     { host: '(direct)', visits: 1500, pageViews: 1500 },
@@ -392,16 +343,13 @@ test('happy path across all 5 sections (traffic, waf, webAnalytics, workers, pag
   ]);
 
   const rumReq = requests.find(
-    (req) =>
-      req.url.endsWith('/graphql') &&
-      JSON.parse(req.init.body).query.includes('todayTotals'),
+    (req) => req.url.endsWith('/graphql') && JSON.parse(req.init.body).query.includes('rumPageloadEventsAdaptiveGroups'),
   );
   const rumVars = JSON.parse(rumReq.init.body).variables;
   assert.equal(rumVars.todaySince, '2026-07-15T00:00:00.000Z');
   assert.equal(rumVars.todayUntil, '2026-07-15T12:00:00.000Z');
   assert.equal(rumVars.yesterdaySince, '2026-07-14T00:00:00.000Z');
   assert.equal(rumVars.yesterdayUntil, '2026-07-14T23:59:59.999Z');
-  assert.equal(rumVars.mtdSince, '2026-07-01T00:00:00.000Z');
 
   // Workers
   assert.equal(result.sections.workers.ok, true);
@@ -625,73 +573,4 @@ test('cloudflareConfigFromApp reads env credentials and appConfig fallbacks', ()
     },
   );
   assert.deepEqual(explicit.webAnalyticsHosts, ['app.example.com', 'docs.example.com']);
-});
-
-test('isGoogleSearchReferrerHost matches Google Search domains and excludes non-search Google apps', () => {
-  for (const host of [
-    'google.com',
-    'www.google.com',
-    'm.google.com',
-    'www.google.co.uk',
-    'www.google.com.au',
-    'google.ca',
-    'com.google.android.googlequicksearchbox',
-  ]) {
-    assert.equal(isGoogleSearchReferrerHost(host), true, `expected ${host} to match`);
-  }
-  for (const host of [
-    '',
-    null,
-    'mail.google.com',
-    'maps.google.com',
-    'news.google.com',
-    'docs.google.com',
-    'translate.google.com',
-    'lens.google.com',
-    'www.bing.com',
-    'notgoogle.com',
-  ]) {
-    assert.equal(isGoogleSearchReferrerHost(host), false, `expected ${host} not to match`);
-  }
-});
-
-test('Web Analytics uses local-timezone UTC bounds and degrades gracefully if Google query fails', async () => {
-  const requests = [];
-  const baseFetch = makeHappyFetch({ onRequest: (url, init) => requests.push({ url, init }) });
-  const fetchImpl = async (url, init) => {
-    if (url.endsWith('/graphql') && JSON.parse(init.body).query.includes('googleReferrersToday')) {
-      requests.push({ url, init });
-      return jsonResponse({ data: null, errors: [{ message: 'google query failed' }] });
-    }
-    return baseFetch(url, init);
-  };
-
-  // 2026-07-15T12:00:00Z is 08:00 EDT (UTC-4) in America/New_York
-  const result = await fetchCloudflare(
-    {
-      apiToken: 'cf-token',
-      accountId: 'acct-456',
-      timeZone: 'America/New_York',
-    },
-    { fetchImpl, now: FIXED_NOW },
-  );
-
-  assert.equal(result.ok, true);
-  assert.equal(result.sections.webAnalytics.ok, true);
-  // Falls back to referrersToday/referrersYesterday when dedicated Google query fails.
-  assert.deepEqual(result.sections.webAnalytics.googleSearch, {
-    today: { visits: 650, pageViews: 700 },
-    yesterday: { visits: 0, pageViews: 0 },
-    mtd: null,
-  });
-
-  const rumReq = requests.find(
-    (req) => req.url.endsWith('/graphql') && JSON.parse(req.init.body).query.includes('todayTotals'),
-  );
-  const rumVars = JSON.parse(rumReq.init.body).variables;
-  assert.equal(rumVars.todaySince, '2026-07-15T04:00:00.000Z');
-  assert.equal(rumVars.todayUntil, '2026-07-15T12:00:00.000Z');
-  assert.equal(rumVars.yesterdaySince, '2026-07-14T04:00:00.000Z');
-  assert.equal(rumVars.yesterdayUntil, '2026-07-15T03:59:59.999Z');
-  assert.equal(rumVars.mtdSince, '2026-07-01T04:00:00.000Z');
 });
