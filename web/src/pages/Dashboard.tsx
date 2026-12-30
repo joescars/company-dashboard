@@ -27,6 +27,7 @@ import {
 import { count, dateTime, money, num, percentFromRatio, relativeTime } from '../lib/format.js';
 import { type HeaderRefreshAction } from '../components/AppShell.js';
 import { ErrorBoundary } from '../components/ErrorBoundary.js';
+import { RevenuePaceStrip } from '../components/RevenuePaceStrip.js';
 import { SourceCard, type CardStatus } from '../components/SourceCard.js';
 import {
   AdSensePanel,
@@ -370,7 +371,6 @@ export function Dashboard({
     () => buildTrafficQuality(config, states),
     [config, states],
   );
-  const baselineShortLabel = paceBaseline === '7d' ? 'same time 7d ago' : 'same time yest.';
 
   const handleAddAnnotation = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -560,123 +560,28 @@ export function Dashboard({
       ) : null}
 
       {summaryItems.length > 0 && monthSummary ? (
-        <section className="unified-strip" aria-label="Today and current month summary">
-          <div className="unified-strip__header">
-            <span className="unified-strip__header-label">Today&apos;s pace</span>
-            <div className="baseline-toggle" role="group" aria-label="Pace comparison baseline">
-              <button
-                type="button"
-                className="baseline-toggle__btn"
-                data-active={paceBaseline === 'yesterday' ? 'true' : undefined}
-                aria-pressed={paceBaseline === 'yesterday'}
-                onClick={() => handleBaselineChange('yesterday')}
-              >
-                vs. Yesterday
-              </button>
-              <button
-                type="button"
-                className="baseline-toggle__btn"
-                data-active={paceBaseline === '7d' ? 'true' : undefined}
-                aria-pressed={paceBaseline === '7d'}
-                onClick={() => handleBaselineChange('7d')}
-              >
-                vs. 7d ago
-              </button>
-            </div>
-          </div>
-
-          <div className="unified-strip__daily">
-            {summaryItems.map((item) => {
-              const compactHint = item.pace
-                ? `${item.pace.yesterdayValue} ${baselineShortLabel}${
-                    item.hint ? ` · ${item.hint.replace(' full yesterday', ' yest.')}` : ''
-                  }`
-                : item.hint;
-              const shortMtdLabel = item.mtd
-                ? item.mtd.label.replace(/\s*\(\d+d\)$/, '')
-                : null;
-              return (
-                <div className="unified-strip__cell" key={item.key}>
-                  <div className="unified-strip__today">
-                    {item.pace ? (
-                      <PaceCookieBadge
-                        direction={item.pace.direction}
-                        deltaText={item.pace.deltaText}
-                        label={`${item.fullLabel}: ${item.pace.deltaText}`}
-                        tooltip={item.pace.tooltip ?? undefined}
-                      />
-                    ) : null}
-                    <div className="summary-strip__body">
-                      <span className="summary-strip__label">{item.fullLabel}</span>
-                      <span className="summary-strip__value">{item.value}</span>
-                      {compactHint ? (
-                        <span
-                          className="summary-strip__hint"
-                          title={item.pace?.tooltip ?? undefined}
-                        >
-                          {compactHint}
-                        </span>
-                      ) : null}
-                    </div>
-                    {item.mtd ? (
-                      <div
-                        className="unified-strip__mtd-col"
-                        title={item.mtd.tooltip ?? item.mtd.label}
-                      >
-                        <span className="unified-strip__mtd-val" data-tone={item.mtd.tone}>
-                          {item.mtd.value}
-                        </span>
-                        <span className="unified-strip__mtd-label">{shortMtdLabel}</span>
-                      </div>
-                    ) : null}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="unified-strip__footer">
-            <div className="unified-strip__footer-left">
-              <span className="unified-strip__month-pill">
-                {monthSummary.label} · Day {monthSummary.dayOfMonth} of {monthSummary.daysInMonth}
-              </span>
-              <div
-                className="unified-strip__mini-bar"
-                role="progressbar"
-                aria-label={`Month progress ${monthSummary.pct}%`}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={monthSummary.pct}
-              >
-                <div
-                  className="unified-strip__mini-fill"
-                  style={{ width: `${monthSummary.pct}%` }}
-                />
-              </div>
-              <span>{monthSummary.pct}% through month</span>
-            </div>
-            <div className="unified-strip__footer-right">
-              {projectedSummary ? (
-                <span className="unified-strip__eom" title={projectedSummary.tooltip}>
-                  {projectedSummary.text}
-                </span>
-              ) : null}
-              {monthSummary.net ? (
-                <span
-                  className="unified-strip__net"
-                  data-negative={monthSummary.net.negative ? 'true' : undefined}
-                  title={monthSummary.net.tooltip ?? undefined}
-                >
-                  Net MTD: {monthSummary.net.value} ({monthSummary.net.breakdown})
-                </span>
-              ) : null}
-            </div>
-          </div>
-        </section>
-      ) : null}
-
-      {trafficQuality ? (
-        <section className="traffic-quality" aria-label="Traffic quality correlation">
+        <RevenuePaceStrip
+          summaryItems={summaryItems}
+          monthSummary={monthSummary}
+          paceBaseline={paceBaseline}
+          onBaselineChange={handleBaselineChange}
+          trafficQuality={trafficQuality}
+          adsenseData={(states.adsense?.envelope?.data as AdSensePayload | null) ?? null}
+          history={history}
+          projectedTooltip={projectedSummary?.tooltip}
+          renderPaceCookie={(item) =>
+            item.pace ? (
+              <PaceCookieBadge
+                direction={item.pace.direction}
+                deltaText={item.pace.deltaText}
+                label={`${item.fullLabel}: ${item.pace.deltaText}`}
+                tooltip={item.pace.tooltip ?? undefined}
+              />
+            ) : null
+          }
+        />
+      ) : trafficQuality ? (
+        <section className="quality-rail" aria-label="Traffic quality correlation">
           <span className="traffic-quality__title">Traffic quality</span>
           <div className="traffic-quality__items">
             {trafficQuality.map((item) => (
