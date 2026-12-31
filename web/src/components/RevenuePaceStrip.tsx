@@ -116,10 +116,55 @@ export function RevenuePaceStrip({
     revenueItem?.mtd?.value ?? (mtdNumber !== null ? money(mtdNumber, currency) : '—');
   const todayDisplay = revenueItem?.value ?? '—';
 
-  const dailyAvgDisplay =
-    mtdNumber !== null && monthSummary.dayOfMonth > 0
-      ? money(mtdNumber / monthSummary.dayOfMonth, currency)
-      : null;
+  const rawAdRows = dailySec?.rows ?? dailySec?.days ?? [];
+  const todayIso = dailySec?.todayDate ?? new Date().toISOString().slice(0, 10);
+  const monthPrefix = todayIso.slice(0, 7);
+
+  const completedAdRows = rawAdRows
+    .filter(
+      (row) =>
+        row.date < todayIso &&
+        typeof row.estimatedEarnings === 'number' &&
+        Number.isFinite(row.estimatedEarnings),
+    )
+    .map((row) => ({ date: row.date, value: row.estimatedEarnings as number }));
+
+  const historyCompletedRows = (history?.series ?? [])
+    .filter(
+      (pt) =>
+        pt.date < todayIso &&
+        typeof pt.adRevenue === 'number' &&
+        Number.isFinite(pt.adRevenue),
+    )
+    .map((pt) => ({ date: pt.date, value: pt.adRevenue as number }));
+
+  const completedRevenueRows =
+    completedAdRows.length >= 7 || completedAdRows.length >= historyCompletedRows.length
+      ? completedAdRows
+      : historyCompletedRows;
+
+  completedRevenueRows.sort((a, b) => a.date.localeCompare(b.date));
+  const trailing7Days = completedRevenueRows.slice(-7);
+
+  let dailyAvgDisplay: string | null = null;
+  let dailyAvgLabel = 'Daily avg';
+  let dailyAvgFallbackHint = `${monthSummary.dayOfMonth}d avg`;
+  let dailyAvgTooltip: string | undefined;
+
+  if (trailing7Days.length > 0) {
+    const sum = trailing7Days.reduce((acc, row) => acc + row.value, 0);
+    dailyAvgDisplay = money(sum / trailing7Days.length, currency);
+    dailyAvgLabel = `Daily avg (${trailing7Days.length}d)`;
+    dailyAvgFallbackHint = `Last ${trailing7Days.length}d`;
+    const firstDate = trailing7Days[0].date;
+    const lastDate = trailing7Days[trailing7Days.length - 1].date;
+    dailyAvgTooltip =
+      trailing7Days.length === 1
+        ? `Daily average from ${firstDate}`
+        : `${trailing7Days.length}-day daily average (${firstDate} – ${lastDate})`;
+  } else if (mtdNumber !== null && monthSummary.dayOfMonth > 0) {
+    dailyAvgDisplay = money(mtdNumber / monthSummary.dayOfMonth, currency);
+  }
 
   const eomNumber = monthSummary.projected?.adRevenue ?? null;
   const eomDisplay = eomNumber !== null ? money(eomNumber, currency) : null;
@@ -131,10 +176,6 @@ export function RevenuePaceStrip({
         ? sumSec.rpm
         : null;
   const mtdRpmDisplay = mtdRpmNumber !== null ? money(mtdRpmNumber, currency) : null;
-
-  const rawAdRows = dailySec?.rows ?? dailySec?.days ?? [];
-  const todayIso = dailySec?.todayDate ?? new Date().toISOString().slice(0, 10);
-  const monthPrefix = todayIso.slice(0, 7);
 
   let bars: { date: string; value: number }[] = rawAdRows
     .filter(
@@ -242,13 +283,11 @@ export function RevenuePaceStrip({
               ) : null}
 
               {dailyAvgDisplay ? (
-                <div className="revenue-ribbon__vital">
-                  <span className="revenue-ribbon__vital-label">Daily avg</span>
+                <div className="revenue-ribbon__vital" title={dailyAvgTooltip}>
+                  <span className="revenue-ribbon__vital-label">{dailyAvgLabel}</span>
                   <span className="revenue-ribbon__vital-val">{dailyAvgDisplay}</span>
                   <span className="revenue-ribbon__vital-hint">
-                    {mtdRpmDisplay
-                      ? `${mtdRpmDisplay} RPM`
-                      : `${monthSummary.dayOfMonth}d avg`}
+                    {mtdRpmDisplay ? `${mtdRpmDisplay} RPM` : dailyAvgFallbackHint}
                   </span>
                 </div>
               ) : null}
