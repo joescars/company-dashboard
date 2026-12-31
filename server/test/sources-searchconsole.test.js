@@ -99,8 +99,15 @@ function makeGscFetch({ siteEntries = [{ siteUrl: SITE_URL }], dateRows } = {}) 
       const body = JSON.parse(options.body);
       const dimension = body.dimensions?.[0];
       if (dimension === 'date') {
+        // Place the earlier default row one day before endDate so it always
+        // falls within the 28-day period even on days 29–31 of a month (when
+        // dailyStartDate is monthStart, earlier than period.startDate).
+        const prevDay = new Date(Date.parse(`${body.endDate}T00:00:00Z`) - 86400000)
+          .toISOString()
+          .slice(0, 10);
+        const firstDay = prevDay >= body.startDate ? prevDay : body.startDate;
         const rows = dateRows ?? [
-          { keys: [body.startDate], clicks: 120, impressions: 2000, ctr: 0.06, position: 4.2 },
+          { keys: [firstDay], clicks: 120, impressions: 2000, ctr: 0.06, position: 4.2 },
           { keys: [body.endDate], clicks: 30, impressions: 1000, ctr: 0.03, position: 8.5 },
         ];
         return jsonResponse(200, {
