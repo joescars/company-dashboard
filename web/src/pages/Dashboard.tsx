@@ -25,7 +25,7 @@ import {
   refreshSource,
 } from '../lib/api.js';
 import { count, dateTime, money, num, percentFromRatio, relativeTime } from '../lib/format.js';
-import { type HeaderRefreshAction } from '../components/AppShell.js';
+import { type HeaderNotesAction, type HeaderRefreshAction } from '../components/AppShell.js';
 import { ErrorBoundary } from '../components/ErrorBoundary.js';
 import { RevenuePaceStrip } from '../components/RevenuePaceStrip.js';
 import { SourceCard, type CardStatus } from '../components/SourceCard.js';
@@ -95,10 +95,12 @@ export function Dashboard({
   config,
   csrfToken,
   onRefreshActionChange,
+  onNotesActionChange,
 }: {
   config: PublicConfig;
   csrfToken: string;
   onRefreshActionChange?: (action: HeaderRefreshAction | null) => void;
+  onNotesActionChange?: (action: HeaderNotesAction | null) => void;
 }) {
   const [states, setStates] = useState<Record<string, SourceState>>({});
   const [summaryData, setSummaryData] = useState<SourcesSummary | null>(null);
@@ -361,11 +363,29 @@ export function Dashboard({
     refreshingAll,
   ]);
 
+  const toggleNotes = useCallback(() => {
+    setNotesOpen((open) => !open);
+  }, []);
+
+  useEffect(() => {
+    if (!onNotesActionChange) return;
+    if (enabledSources.length === 0) {
+      onNotesActionChange(null);
+      return;
+    }
+    onNotesActionChange({
+      onToggle: toggleNotes,
+      open: notesOpen,
+      count: annotations.length,
+    });
+  }, [annotations.length, enabledSources.length, notesOpen, onNotesActionChange, toggleNotes]);
+
   useEffect(() => {
     return () => {
       onRefreshActionChange?.(null);
+      onNotesActionChange?.(null);
     };
-  }, [onRefreshActionChange]);
+  }, [onNotesActionChange, onRefreshActionChange]);
 
   const trafficQuality = useMemo(
     () => buildTrafficQuality(config, states),
@@ -442,19 +462,6 @@ export function Dashboard({
 
   return (
     <div className="dashboard">
-      {enabledSources.length > 0 ? (
-        <div className="dashboard__toolbar">
-          <button
-            type="button"
-            className="md-button md-button--outlined annotations-toggle"
-            aria-expanded={notesOpen}
-            onClick={() => setNotesOpen((open) => !open)}
-          >
-            Notes{annotations.length > 0 ? ` (${annotations.length})` : ''}
-          </button>
-        </div>
-      ) : null}
-
       {notesOpen ? (
         <section className="md-card annotations-drawer" aria-label="Chart event annotations">
           <div className="annotations-drawer__head">

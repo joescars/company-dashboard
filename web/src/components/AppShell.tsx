@@ -12,6 +12,12 @@ export type HeaderRefreshAction = {
   lastUpdatedTitle?: string | null;
 };
 
+export type HeaderNotesAction = {
+  onToggle: () => void;
+  open: boolean;
+  count: number;
+};
+
 /**
  * Material 3 top app bar plus content area. The company name and logo come
  * entirely from configuration; navigation and account controls only appear
@@ -25,6 +31,7 @@ export function AppShell({
   onToggleTheme,
   onSignOut,
   refreshAction,
+  notesAction,
   children,
 }: {
   config?: PublicConfig;
@@ -33,6 +40,7 @@ export function AppShell({
   onToggleTheme?: () => void;
   onSignOut?: () => void;
   refreshAction?: HeaderRefreshAction | null;
+  notesAction?: HeaderNotesAction | null;
   children: ReactNode;
 }) {
   const path = usePath();
@@ -131,6 +139,55 @@ export function AppShell({
     );
   };
 
+  const renderNotesButton = (mobile = false) => {
+    if (!notesAction) return null;
+    const label = notesAction.count > 0 ? `Notes (${notesAction.count})` : 'Notes';
+    if (mobile) {
+      return (
+        <button
+          type="button"
+          className="md-state-layer app-header__mobile-link"
+          data-active={notesAction.open ? 'true' : undefined}
+          aria-expanded={notesAction.open}
+          onClick={() => {
+            notesAction.onToggle();
+            setMenuOpen(false);
+          }}
+        >
+          <svg
+            width={16}
+            height={16}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+            <polyline points="14 2 14 8 20 8" />
+            <line x1="16" y1="13" x2="8" y2="13" />
+            <line x1="16" y1="17" x2="8" y2="17" />
+          </svg>
+          <span>{label}</span>
+        </button>
+      );
+    }
+    return (
+      <button
+        type="button"
+        className="md-button app-header__notes"
+        data-variant="tonal"
+        data-active={notesAction.open ? 'true' : undefined}
+        aria-expanded={notesAction.open}
+        onClick={notesAction.onToggle}
+      >
+        {label}
+      </button>
+    );
+  };
+
   const themeLabel = `Switch to ${themeMode === 'dark' ? 'light' : 'dark'} theme`;
 
   return (
@@ -166,6 +223,7 @@ export function AppShell({
               : 'app-header__actions'
           }
         >
+          {renderNotesButton(false)}
           {renderRefreshButton(false)}
 
           {onToggleTheme ? (
@@ -255,6 +313,7 @@ export function AppShell({
 
             <div className="app-header__mobile-actions">
               {renderRefreshButton(true)}
+              {renderNotesButton(true)}
 
               {onToggleTheme ? (
                 <button

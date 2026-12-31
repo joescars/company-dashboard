@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
 
-import { AppShell, type HeaderRefreshAction } from './components/AppShell.js';
+import {
+  AppShell,
+  type HeaderNotesAction,
+  type HeaderRefreshAction,
+} from './components/AppShell.js';
 import { ErrorBoundary } from './components/ErrorBoundary.js';
 import { useAuth } from './hooks/useAuth.js';
 import { useConfig } from './hooks/useConfig.js';
@@ -17,6 +21,7 @@ export function App() {
   const path = usePath();
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => readThemeMode());
   const [refreshAction, setRefreshAction] = useState<HeaderRefreshAction | null>(null);
+  const [notesAction, setNotesAction] = useState<HeaderNotesAction | null>(null);
 
   // Apply the theme choice on first paint and whenever it changes.
   useEffect(() => {
@@ -40,6 +45,7 @@ export function App() {
     onToggleTheme: toggleTheme,
     onSignOut: authState.state.status === 'ready' ? authState.logout : undefined,
     refreshAction: path === '/admin' ? null : refreshAction,
+    notesAction: path === '/admin' || path === '/keywords' ? null : notesAction,
   };
 
   if (configState.status === 'loading' || authState.state.status === 'loading') {
@@ -110,6 +116,7 @@ export function App() {
           config={config}
           csrfToken={auth.csrfToken}
           onRefreshActionChange={setRefreshAction}
+          onNotesActionChange={setNotesAction}
         />
       </ErrorBoundary>
     </AppShell>

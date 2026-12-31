@@ -487,6 +487,17 @@
   flex-shrink: 0;
 }
 
+.app-header__notes {
+  padding: 0.375rem 0.9rem;
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
+.app-header__notes[data-active='true'] {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
 .app-header__refresh {
   padding: 0.375rem 0.9rem;
   font-size: 0.875rem;
@@ -2061,17 +2072,6 @@
 
 /* -------------------- dashboard notes drawer -------------------- */
 
-.dashboard__toolbar {
-  display: flex;
-  justify-content: flex-end;
-  gap: 0.5rem;
-}
-
-.annotations-toggle {
-  padding: 0.375rem 0.875rem;
-  font-size: 0.8125rem;
-}
-
 .annotations-drawer {
   display: flex;
   flex-direction: column;
@@ -2395,8 +2395,9 @@
 .revenue-ribbon__vitals {
   display: flex;
   justify-content: flex-end;
+  align-items: flex-start;
   gap: 1.5rem;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .revenue-ribbon__vital {
@@ -2482,5 +2483,31 @@
 
   .revenue-ribbon__vitals {
     justify-content: flex-start;
+  }
+}
+
+@media (max-width: 600px) {
+  .revenue-ribbon {
+    padding: 1rem;
+  }
+
+  .revenue-ribbon__vitals {
+    gap: 0.75rem;
+  }
+
+  .revenue-ribbon__vital {
+    flex: 1 1 0;
+  }
+
+  .revenue-ribbon__vital:first-child:not(:only-child) {
+    flex: 1.25 1 0;
+  }
+
+  .revenue-ribbon__vital-row {
+    flex-wrap: wrap;
+  }
+
+  .revenue-ribbon__vital-val {
+    font-size: 1.25rem;
   }
 }
